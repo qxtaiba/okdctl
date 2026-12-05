@@ -30,8 +30,9 @@ collisions, storage content types and the bridge on every target node. On
 this host: dns, that api, api-int and a random apps name resolve to the VIPs
 through every configured resolver; ntp, that every configured time source,
 or pool.ntp.org without one, answers; and clock, that the local clock is
-within 5s of the first source that does, since the agent ISO's certificates
-are signed with it. Node identities come from the configuration through the
+within 60s of the first source that does (a warning above 5s), since the
+agent ISO's certificates are signed with it. Node identities come from the
+configuration through the
 node model. The MAC collision check runs once cluster/record.json names the
 infra-ID, and the ISO size check runs at install time, once the agent ISO
 exists.

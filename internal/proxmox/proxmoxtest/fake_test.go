@@ -155,7 +155,9 @@ func TestFakeUploadISO(t *testing.T) {
 
 type probe struct{ api, ingress netip.Addr }
 
-func (probe) Alive(context.Context, netip.Addr) (bool, error) { return false, nil }
+func (probe) Alive(context.Context, netip.Addr) (proxmox.Liveness, error) {
+	return proxmox.NoReply, nil
+}
 
 func (p probe) Resolve(_ context.Context, _ netip.Addr, name string) ([]netip.Addr, error) {
 	if strings.HasPrefix(name, "api.") || strings.HasPrefix(name, "api-int.") {
