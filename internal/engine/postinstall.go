@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/qxtaiba/okdctl/internal/agent"
 	"github.com/qxtaiba/okdctl/internal/steps"
 )
 
@@ -38,7 +39,12 @@ data:
       disabled: true
 `
 
+// postInstall starts by locking cluster/ down again: a resume that finds
+// install-complete skips supervise-install and its LockDown.
 func (st *upState) postInstall(ctx context.Context, progress steps.Progress) error {
+	if err := agent.LockDown(st.root); err != nil {
+		return err
+	}
 	progress("delete provisioning/provisioning-configuration")
 	if err := st.oc.Delete(ctx, "provisioning", "provisioning-configuration"); err != nil {
 		return err
@@ -87,6 +93,7 @@ func (st *upState) pendingHealth(ctx context.Context) (string, error) {
 
 // poll runs check now and every tick until nothing is pending or the budget
 // ends, reporting each pending state and a read failure once until it changes.
+// Not a DedupWarner: the sink is progress, not slog.
 func poll(ctx context.Context, every, budget time.Duration, progress steps.Progress, what string,
 	check func(context.Context) (pending string, err error),
 ) error {

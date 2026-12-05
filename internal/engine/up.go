@@ -2,7 +2,9 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -112,11 +114,11 @@ func (st *upState) steps() []steps.StepDef {
 		{ID: "supervise-bootstrap", Name: "Wait for bootstrap", AlreadyDone: st.bootstrapComplete, Exec: st.superviseBootstrap},
 		{ID: "supervise-install", Name: "Wait for the install", AlreadyDone: st.installComplete, Exec: st.superviseInstall},
 		{ID: "post-install", Name: "Settle the cluster", Exec: st.postInstall},
-		{ID: "detach-media", Name: "Detach and delete the ISO", AlreadyDone: st.mediaDetached, Exec: st.detachMedia},
 		{
 			ID: "handoff", Name: "Apply the handoff directories", Exec: st.handoff,
 			SkipWhen: func() bool { return !st.cfg.Handoff.Enabled }, SkipReason: "handoff.enabled is false",
 		},
+		{ID: "detach-media", Name: "Detach and delete the ISO", AlreadyDone: st.mediaDetached, Exec: st.detachMedia},
 		{ID: "hand-over", Name: "Hand over", Exec: st.handOver},
 	}
 }
@@ -162,10 +164,14 @@ func (st *upState) preflight(ctx context.Context, progress steps.Progress) error
 			failing++
 		}
 	}
-	if failing > 0 {
+	switch failing {
+	case 0:
+		return nil
+	case 1:
+		return &errtypes.ConfigError{Msg: "preflight: 1 failing check"}
+	default:
 		return &errtypes.ConfigError{Msg: fmt.Sprintf("preflight: %d failing checks", failing)}
 	}
-	return nil
 }
 
 func (st *upState) recordExists(context.Context) (bool, error) { return st.record != nil, nil }
@@ -275,9 +281,17 @@ func (st *upState) rebake(ctx context.Context, hash string, progress steps.Progr
 
 func (st *upState) isoBuilt(context.Context) (bool, error) { return st.isoExists(), nil }
 
+// buildISO removes a partial ISO on failure so the next run builds again;
+// a kill -9 or power loss mid-write stays undetectable because spec
+// principle 5 allows no marker.
 func (st *upState) buildISO(ctx context.Context, progress steps.Progress) error {
-	_, err := agent.BuildISO(ctx, st.root, st.tools, progress)
-	return err
+	if _, err := agent.BuildISO(ctx, st.root, st.tools, progress); err != nil {
+		if rmErr := os.Remove(workspace.ISOPath(st.root)); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
+			return fmt.Errorf("remove partial iso after %w: %w", err, rmErr)
+		}
+		return err
+	}
+	return nil
 }
 
 func (st *upState) isoUploaded(ctx context.Context) (bool, error) { return st.media().uploaded(ctx) }
@@ -359,6 +373,8 @@ func (st *upState) clusterSays(ctx context.Context, read func(context.Context) (
 	if !present(st.oc.Kubeconfig) {
 		return false, nil
 	}
+	ctx, cancel := context.WithTimeout(ctx, clusterProbeTimeout)
+	defer cancel()
 	return answered(read(ctx)), nil
 }
 

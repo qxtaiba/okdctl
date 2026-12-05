@@ -34,8 +34,15 @@ const (
 
 var upStepIDs = []string{
 	"preflight", "write-record", "ensure-tools", "render-inputs", "build-iso", "upload-iso", "create-vms",
-	"start-vms", "supervise-bootstrap", "supervise-install", "post-install", "detach-media", "handoff", "hand-over",
+	"start-vms", "supervise-bootstrap", "supervise-install", "post-install", "handoff", "detach-media", "hand-over",
 }
+
+const partialInstallerShim = `#!/bin/sh
+case "$1 $2" in
+  "agent create") printf 'half an' > "$5/agent.x86_64.iso"; echo "level=error msg=killed" >&2; exit 1 ;;
+  *) echo "openshift-install RELEASE"; exit 0 ;;
+esac
+`
 
 const installerShim = `#!/bin/sh
 case "$1" in
@@ -112,7 +119,8 @@ func (r *recorder) result(id string) *steps.StepResult {
 	return nil
 }
 
-type fakeProbe struct{ api, ingress netip.Addr }
+// fakeProbe answers api and api-int with api and every other name with apps.
+type fakeProbe struct{ api, apps netip.Addr }
 
 func (fakeProbe) Alive(context.Context, netip.Addr) (proxmox.Liveness, error) {
 	return proxmox.NoReply, nil
@@ -122,7 +130,7 @@ func (p fakeProbe) Resolve(_ context.Context, _ netip.Addr, name string) ([]neti
 	if strings.HasPrefix(name, "api.") || strings.HasPrefix(name, "api-int.") {
 		return []netip.Addr{p.api}, nil
 	}
-	return []netip.Addr{p.ingress}, nil
+	return []netip.Addr{p.apps}, nil
 }
 
 func (fakeProbe) NTPOffset(context.Context, string) (time.Duration, error) { return 0, nil }
@@ -149,10 +157,10 @@ func newHarness(t *testing.T) *harness {
 	write(t, filepath.Join(root, "pull-secret.json"), testPullSecret)
 	write(t, filepath.Join(root, "id.pub"), testSSHKey+"\n")
 	h := &harness{root: root, ocDir: filepath.Join(root, "oc-fixtures"), cfg: cfg, fake: proxmoxtest.New()}
-	h.probe = fakeProbe{api: netip.MustParseAddr(cfg.Networking.APIVIP), ingress: netip.MustParseAddr(cfg.Networking.IngressVIP)}
+	h.probe = fakeProbe{api: netip.MustParseAddr(cfg.Networking.APIVIP), apps: netip.MustParseAddr(cfg.Networking.IngressVIP)}
 	bin := workspace.BinDir(root)
 	release := cfg.Distribution.Version
-	shim(t, filepath.Join(bin, "openshift-install"), strings.ReplaceAll(installerShim, "RELEASE", release))
+	h.installer(t, installerShim)
 	shim(t, filepath.Join(bin, "oc"), strings.ReplaceAll(ocShim, "RELEASE", release))
 	shim(t, filepath.Join(bin, "nmstatectl"), "#!/bin/sh\necho nmstatectl 2.2.55\n")
 	h.fixture(t, "clusteroperator", settledCO)
@@ -169,6 +177,11 @@ func write(t *testing.T, path, content string) {
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func (h *harness) installer(t *testing.T, body string) {
+	t.Helper()
+	shim(t, filepath.Join(workspace.BinDir(h.root), "openshift-install"), strings.ReplaceAll(body, "RELEASE", h.cfg.Distribution.Version))
 }
 
 func shim(t *testing.T, path, body string) {
@@ -371,12 +384,32 @@ func TestUp_ResumesAfterInterruption(t *testing.T) {
 	if got := h.rep.skipped("already done"); !slices.Equal(got, wantSkipped) {
 		t.Errorf("skipped = %q; want %q", got, wantSkipped)
 	}
-	wantRan := []string{"preflight", "ensure-tools", "start-vms", "supervise-bootstrap", "supervise-install", "post-install", "detach-media", "handoff", "hand-over"}
+	wantRan := []string{"preflight", "ensure-tools", "start-vms", "supervise-bootstrap", "supervise-install", "post-install", "handoff", "detach-media", "hand-over"}
 	if !slices.Equal(h.rep.started, wantRan) {
 		t.Errorf("started = %q; want %q", h.rep.started, wantRan)
 	}
 	if second := h.record(t); second.InfraID != first.InfraID {
 		t.Errorf("infra-id changed on resume: %s -> %s", first.InfraID, second.InfraID)
+	}
+}
+
+func TestUp_RebuildsAPartialISO(t *testing.T) {
+	h := newHarness(t)
+	h.installer(t, partialInstallerShim)
+	_, err := Up(context.Background(), h.deps())
+	if err == nil || !strings.Contains(err.Error(), "build iso") {
+		t.Fatalf("Up = %v; want the build failure", err)
+	}
+	if exists(workspace.ISOPath(h.root)) {
+		t.Fatal("partial iso left behind")
+	}
+
+	h.installer(t, installerShim)
+	if _, err := Up(context.Background(), h.deps()); err != nil {
+		t.Fatalf("second Up: %v", err)
+	}
+	if !slices.Contains(h.rep.started, "build-iso") || !slices.Contains(h.rep.started, "render-inputs") {
+		t.Errorf("started = %q; want render-inputs and build-iso run again", h.rep.started)
 	}
 }
 
@@ -437,12 +470,18 @@ func TestUp_UploadReplacesAWrongSizedVolume(t *testing.T) {
 func TestUp_ResumesAfterInstallComplete(t *testing.T) {
 	h := newHarness(t)
 	infraID := h.installed(t)
+	if err := os.Chmod(workspace.KubeconfigPath(h.root), 0o640); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := Up(context.Background(), h.deps()); err != nil {
 		t.Fatalf("Up: %v", err)
 	}
-	wantRan := []string{"preflight", "ensure-tools", "post-install", "detach-media", "handoff", "hand-over"}
+	wantRan := []string{"preflight", "ensure-tools", "post-install", "handoff", "detach-media", "hand-over"}
 	if !slices.Equal(h.rep.started, wantRan) {
 		t.Errorf("started = %q; want %q", h.rep.started, wantRan)
+	}
+	if got := mode(t, workspace.KubeconfigPath(h.root)); got != 0o600 {
+		t.Errorf("kubeconfig mode = %o on the resume path; want 600", got)
 	}
 	for _, vm := range h.fake.VMs {
 		if vm.CDROM != "" {
@@ -460,9 +499,19 @@ func TestUp_ResumesAfterInstallComplete(t *testing.T) {
 	}
 }
 
+func TestUp_PreflightNamesOneFailingCheck(t *testing.T) {
+	h := newHarness(t)
+	h.probe.apps = h.probe.api
+	_, err := Up(context.Background(), h.deps())
+	var cfgErr *errtypes.ConfigError
+	if !errors.As(err, &cfgErr) || cfgErr.Msg != "preflight: 1 failing check" {
+		t.Fatalf("Up = %v; want preflight: 1 failing check", err)
+	}
+}
+
 func TestUp_PreflightFailureWritesNothing(t *testing.T) {
 	h := newHarness(t)
-	h.probe.api = h.probe.ingress
+	h.probe.api = h.probe.apps
 	_, err := Up(context.Background(), h.deps())
 	var cfgErr *errtypes.ConfigError
 	if !errors.As(err, &cfgErr) || cfgErr.Msg != "preflight: 2 failing checks" {
@@ -547,7 +596,7 @@ func TestUpPlan_ListsStepsAndFindings(t *testing.T) {
 		t.Errorf("plan wrote: cluster/ %v, calls %q", exists(workspace.ClusterDir(h.root)), h.fake.Calls)
 	}
 
-	h.probe.api = h.probe.ingress
+	h.probe.api = h.probe.apps
 	plan, err = UpPlan(context.Background(), h.deps())
 	if err != nil {
 		t.Fatalf("UpPlan: %v", err)

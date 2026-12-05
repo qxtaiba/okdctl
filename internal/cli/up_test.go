@@ -47,6 +47,7 @@ func newUpHarness(t *testing.T) *upHarness {
 	}
 	t.Setenv("PROXMOX_VE_API_TOKEN", doctorToken)
 	origUp, origPlan, origOpen := runUp, runUpPlan, openDriver
+	prevQuiet, prevVerbose, prevNoColor, prevNoMotion := logQuiet, logVerbose, noColor, noMotion
 	openDriver = func(*credentials.ProxmoxCredentials) (proxmox.Driver, error) { return nil, nil }
 	t.Cleanup(func() {
 		runUp, runUpPlan, openDriver = origUp, origPlan, origOpen
@@ -55,6 +56,11 @@ func newUpHarness(t *testing.T) *upHarness {
 		rootCmd.SetArgs(nil)
 		cfgFile = "okdctl.yaml"
 		upDryRun = false
+		// up --quiet runs configureLogging and the bookends for real; undo
+		// what resetLoggingState does not cover so later tests see defaults.
+		logQuiet, logVerbose, noColor, noMotion = prevQuiet, prevVerbose, prevNoColor, prevNoMotion
+		loggingConfigured, startLogged, startBookendMutates = false, false, false
+		runLogSink = nil
 		tui.SetColorProfileFor(&bytes.Buffer{})
 	})
 	h := &upHarness{}
