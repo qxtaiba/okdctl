@@ -32,8 +32,14 @@ func TestStalled(t *testing.T) {
 		{"installing 60m", inProgress("Installing"), 66 * time.Minute, true},
 		{"joined 60m", inProgress("Joined"), 66 * time.Minute, true},
 		{"configuring 60m", inProgress("Configuring"), 64 * time.Minute, false},
-		{"unknown stage uses 60m", inProgress("Done"), 66 * time.Minute, true},
-		{"unknown stage within 60m", inProgress("Done"), 64 * time.Minute, false},
+		{"copying registry data 90m", inProgress("Copying registry data"), 94 * time.Minute, false},
+		{"copying registry data past 95m", inProgress("Copying registry data"), 96 * time.Minute, true},
+		{"waiting for ignition 24h", inProgress("Waiting for ignition"), 24 * time.Hour, false},
+		{"waiting for ignition past 24h5m", inProgress("Waiting for ignition"), 24*time.Hour + 6*time.Minute, true},
+		{"unknown stage uses 60m", inProgress("Frobnicating"), 66 * time.Minute, true},
+		{"unknown stage within 60m", inProgress("Frobnicating"), 64 * time.Minute, false},
+		{"installed host never stalls", &HostStatus{Status: "installed", StatusInfo: "Done", Stage: "Done", Percent: 100}, 48 * time.Hour, false},
+		{"known host before install never stalls", &HostStatus{Status: "known", StatusInfo: "Host is ready to be installed"}, 48 * time.Hour, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
