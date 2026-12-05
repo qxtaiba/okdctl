@@ -63,7 +63,8 @@ func (c *OC) GetJSON(ctx context.Context, out any, args ...string) error {
 
 // Apply server-side applies manifest from stdin.
 func (c *OC) Apply(ctx context.Context, manifest []byte) error {
-	if _, err := exitErr(c.Ex.RunWithStdin(ctx, string(manifest), c.Bin, c.argv("apply", "--server-side", "-f", "-")...)); err != nil {
+	argv := c.argv("apply", "--server-side", "-f", "-")
+	if _, err := exitErr(c.Ex.RunWithStdin(ctx, string(manifest), c.Bin, argv...)); err != nil {
 		return fmt.Errorf("apply manifest: %w", err)
 	}
 	return nil

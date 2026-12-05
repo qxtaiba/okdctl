@@ -30,7 +30,8 @@ func (cs conditions) status(typ string) string {
 }
 
 func (cs conditions) settled() bool {
-	return cs.status("Available") == statusTrue && cs.status("Progressing") == statusFalse && cs.status("Degraded") == statusFalse
+	return cs.status("Available") == statusTrue && cs.status("Progressing") == statusFalse &&
+		cs.status("Degraded") == statusFalse
 }
 
 func (cs conditions) unsettled() bool {
