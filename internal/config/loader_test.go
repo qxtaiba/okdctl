@@ -152,7 +152,6 @@ provider:
     endpoint: https://pve.example:8006
     nodes: [pve1, pve2]
     vlan: 12
-    ha: true
     vmid_base: 6000
 networking:
   node_ip_start: 192.168.1.150
@@ -187,7 +186,7 @@ defaults: {disable_redhat_catalogs: true}
 func TestLoadFile_ParsesV3Provisioning(t *testing.T) {
 	cfg := loadV3Fixture(t)
 	px := cfg.Provider.Proxmox
-	if px.Endpoint != "https://pve.example:8006" || len(px.Nodes) != 2 || px.VLAN != 12 || !px.HA || px.VMIDBase != 6000 {
+	if px.Endpoint != "https://pve.example:8006" || len(px.Nodes) != 2 || px.VLAN != 12 || px.VMIDBase != 6000 {
 		t.Errorf("Proxmox = %+v", px)
 	}
 	if cfg.Networking.NodeIPStart != "192.168.1.150" || len(cfg.Networking.NTP) != 1 || cfg.Networking.HostPrefix != 23 {

@@ -42,15 +42,15 @@ func TestValidateProvider(t *testing.T) {
 	}
 
 	passing := map[string]func(*Config){
-		"x86-64-v3":       func(c *Config) { c.Provider.Proxmox.CPUType = "x86-64-v3" },
-		"x86-64-v4":       func(c *Config) { c.Provider.Proxmox.CPUType = "x86-64-v4" },
-		"vlan 4094":       func(c *Config) { c.Provider.Proxmox.VLAN = 4094 },
-		"vlan 1":          func(c *Config) { c.Provider.Proxmox.VLAN = 1 },
-		"vmid base 100":   func(c *Config) { c.Provider.Proxmox.VMIDBase = 100 },
-		"vmid at bound":   func(c *Config) { c.Provider.Proxmox.VMIDBase = 0xFFFFFF - 101 },
-		"http endpoint":   func(c *Config) { c.Provider.Proxmox.Endpoint = "http://pve.lan:8006/" },
-		"masters only":    func(c *Config) { c.Workers.Count = 0; c.Provider.Proxmox.VMIDBase = 0xFFFFFF - 12 },
-		"pool and ha set": func(c *Config) { c.Provider.Proxmox.Pool = "okd"; c.Provider.Proxmox.HA = true },
+		"x86-64-v3":     func(c *Config) { c.Provider.Proxmox.CPUType = "x86-64-v3" },
+		"x86-64-v4":     func(c *Config) { c.Provider.Proxmox.CPUType = "x86-64-v4" },
+		"vlan 4094":     func(c *Config) { c.Provider.Proxmox.VLAN = 4094 },
+		"vlan 1":        func(c *Config) { c.Provider.Proxmox.VLAN = 1 },
+		"vmid base 100": func(c *Config) { c.Provider.Proxmox.VMIDBase = 100 },
+		"vmid at bound": func(c *Config) { c.Provider.Proxmox.VMIDBase = 0xFFFFFF - 101 },
+		"http endpoint": func(c *Config) { c.Provider.Proxmox.Endpoint = "http://pve.lan:8006/" },
+		"masters only":  func(c *Config) { c.Workers.Count = 0; c.Provider.Proxmox.VMIDBase = 0xFFFFFF - 12 },
+		"pool set":      func(c *Config) { c.Provider.Proxmox.Pool = "okd" },
 	}
 	for name, mutate := range passing {
 		t.Run("accepts "+name, func(t *testing.T) {
