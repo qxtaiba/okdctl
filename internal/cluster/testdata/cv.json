@@ -1,0 +1,72 @@
+{
+  "apiVersion": "config.openshift.io/v1",
+  "kind": "ClusterVersion",
+  "metadata": {
+    "creationTimestamp": "2026-12-05T10:18:03Z",
+    "generation": 2,
+    "name": "version",
+    "resourceVersion": "41355",
+    "uid": "4f9e3052-b16d-4c2e-df70-5b6c7d8e9f0a"
+  },
+  "spec": {
+    "channel": "stable-4",
+    "clusterID": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
+  },
+  "status": {
+    "availableUpdates": null,
+    "conditions": [
+      {
+        "lastTransitionTime": "2026-12-05T10:18:05Z",
+        "status": "False",
+        "type": "RetrievedUpdates"
+      },
+      {
+        "lastTransitionTime": "2026-12-05T10:18:05Z",
+        "message": "Capabilities match configured spec",
+        "reason": "AsExpected",
+        "status": "False",
+        "type": "ImplicitlyEnabledCapabilities"
+      },
+      {
+        "lastTransitionTime": "2026-12-05T10:18:05Z",
+        "message": "Payload loaded version=\"4.21.0-okd-scos.1\" image=\"quay.io/okd/scos-release@sha256:0000000000000000000000000000000000000000000000000000000000000000\" architecture=\"amd64\"",
+        "reason": "PayloadLoaded",
+        "status": "True",
+        "type": "ReleaseAccepted"
+      },
+      {
+        "lastTransitionTime": "2026-12-05T10:44:21Z",
+        "message": "Done applying 4.21.0-okd-scos.1",
+        "status": "True",
+        "type": "Available"
+      },
+      {
+        "lastTransitionTime": "2026-12-05T10:44:21Z",
+        "status": "False",
+        "type": "Failing"
+      },
+      {
+        "lastTransitionTime": "2026-12-05T10:44:21Z",
+        "message": "Cluster version is 4.21.0-okd-scos.1",
+        "status": "False",
+        "type": "Progressing"
+      }
+    ],
+    "desired": {
+      "image": "quay.io/okd/scos-release@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+      "version": "4.21.0-okd-scos.1"
+    },
+    "history": [
+      {
+        "completionTime": "2026-12-05T10:44:21Z",
+        "image": "quay.io/okd/scos-release@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "startedTime": "2026-12-05T10:18:05Z",
+        "state": "Completed",
+        "verified": false,
+        "version": "4.21.0-okd-scos.1"
+      }
+    ],
+    "observedGeneration": 2,
+    "versionHash": "AbCdEfGhIjK="
+  }
+}
