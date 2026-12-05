@@ -42,7 +42,6 @@ func TestStepDefinitionsRoundTripTheirFields(t *testing.T) {
 		{&ProxmoxStepDefinition, config.FieldProxmoxVLAN, "42"},
 		{&ProxmoxStepDefinition, config.FieldProxmoxCPUType, "x86-64-v3"},
 		{&ProxmoxStepDefinition, fieldPool, "okd"},
-		{&ProxmoxStepDefinition, fieldHA, valYes},
 		{&ProxmoxStepDefinition, config.FieldProxmoxVMIDBase, "7000"},
 		{&NetworkingStepDefinition, config.FieldNetworkingMachineCIDR, "10.0.0.0/24"},
 		{&NetworkingStepDefinition, config.FieldNetworkingGateway, "10.0.0.1"},

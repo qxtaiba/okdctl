@@ -8,7 +8,6 @@ const (
 	fieldAPIToken       = "provider.proxmox.api_token" //nolint:gosec // G101: a field key, not a credential
 	fieldInsecure       = "provider.proxmox.insecure"
 	fieldPool           = "provider.proxmox.pool"
-	fieldHA             = "provider.proxmox.ha"
 	fieldNTP            = "networking.ntp"
 	fieldCPCPU          = config.FieldControlPlane + ".cpu"
 	fieldCPMemory       = config.FieldControlPlane + ".memory_mib"
