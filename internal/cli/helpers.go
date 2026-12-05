@@ -47,6 +47,12 @@ func validateConfig(cfg *config.Config, w io.Writer) *config.ValidationResult {
 	return result
 }
 
+// errConfigInvalid keeps result in the chain so callers can inspect the
+// findings.
+func errConfigInvalid(result *config.ValidationResult) error {
+	return (&errtypes.ConfigError{Msg: "config validation failed", Err: result}).WithHint("review the errors listed above")
+}
+
 // workspaceRoot returns the directory holding configFile; the record, lock,
 // log and kubeconfig of every command live under it.
 func workspaceRoot(configFile string) (string, error) {

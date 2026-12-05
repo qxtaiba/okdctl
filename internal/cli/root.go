@@ -70,11 +70,11 @@ var rootCmd = &cobra.Command{
 	Use:   "okdctl",
 	Short: "Run OKD clusters on Proxmox VE",
 	Long: `okdctl defines, installs and operates one OKD cluster on Proxmox VE from
-a single configuration file. This release defines a cluster with okdctl init
-and checks the host with okdctl doctor; installing the cluster is not yet
-available.`,
+a single configuration file: okdctl init defines it, okdctl doctor checks
+the host and Proxmox against it and okdctl up installs it.`,
 	Example: `  okdctl init
   okdctl doctor
+  okdctl up
   okdctl config validate
   okdctl releases list`,
 	Version:       version.Version,

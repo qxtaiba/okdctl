@@ -5,6 +5,7 @@ package cli
 const (
 	flagConfig      = "config"
 	flagConfigShort = "c"
+	flagDryRun      = "dry-run"
 	flagLogFile     = "log-file"
 	flagLogFormat   = "log-format"
 	flagLogLevel    = "log-level"
@@ -22,4 +23,5 @@ const (
 const (
 	cmdNameInit = "init"
 	cmdNameList = "list"
+	cmdNameUp   = "up"
 )

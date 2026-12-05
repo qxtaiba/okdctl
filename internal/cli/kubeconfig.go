@@ -19,7 +19,7 @@ var kubeconfigCmd = &cobra.Command{
 	Short: "Print or export the cluster kubeconfig",
 	Long: `Print the cluster kubeconfig to stdout or write it to a file. The file is
 read from cluster/auth/kubeconfig under the workspace, the directory that
-holds okdctl.yaml. The install step, which writes it, is not yet available.`,
+holds okdctl.yaml; okdctl up writes it.`,
 	Example: `  okdctl kubeconfig                       # print to stdout
   okdctl kubeconfig --output-file ~/.kube/okd.cfg    # write to file`,
 	Args: cobra.NoArgs,
@@ -39,7 +39,7 @@ func runKubeconfig(cmd *cobra.Command, _ []string) error {
 	src := workspace.KubeconfigPath(root)
 	if !system.FileExists(src) {
 		return (&errtypes.ConfigError{Msg: "kubeconfig not found at " + src, Err: errtypes.ErrConfigMissing}).
-			WithHint("installing a cluster, which writes it, is not yet available")
+			WithHint("run okdctl up to install the cluster, which writes it")
 	}
 
 	data, err := os.ReadFile(src)
