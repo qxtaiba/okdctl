@@ -91,3 +91,54 @@ jobs:
           sudo install "shellcheck-${SHELLCHECK_VERSION}/shellcheck" /usr/local/bin/shellcheck
           shellcheck --version
       - run: git ls-files '*.sh' | xargs shellcheck --severity=warning
+  validate-installer-inputs:
+    runs-on: ubuntu-latest
+    env:
+      # renovate: datasource=github-releases depName=okd-project/okd
+      OKD_RELEASE: 4.22.0-okd-scos.10
+      # renovate: datasource=github-releases depName=nmstate/nmstate
+      NMSTATE_VERSION: v2.2.55
+      # Version updates must also review the release asset digest; it mirrors
+      # nmstateSums in internal/agent/tools.go.
+      NMSTATECTL_SHA256: a0aaa72e9fd1c9df35a875339268cbe8acafdf269cfbca2b7a4897ba4033aa69
+      ARCHIVES: ${{ github.workspace }}/.installer-archives
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.ARCHIVES }}
+          key: installer-archives-${{ env.OKD_RELEASE }}-${{ env.NMSTATE_VERSION }}
+      - name: download the installer archives
+        run: |
+          set -euo pipefail
+          mkdir -p "$ARCHIVES"
+          cd "$ARCHIVES"
+          okd="https://github.com/okd-project/okd/releases/download/${OKD_RELEASE}"
+          for asset in "openshift-install-linux-${OKD_RELEASE}.tar.gz" sha256sum.txt; do
+            [ -s "$asset" ] || curl --proto '=https' --proto-redir '=https' -sSfL "${okd}/${asset}" -o "$asset"
+          done
+          [ -s nmstatectl-linux-x64.zip ] || curl --proto '=https' --proto-redir '=https' -sSfL "https://github.com/nmstate/nmstate/releases/download/${NMSTATE_VERSION}/nmstatectl-linux-x64.zip" -o nmstatectl-linux-x64.zip
+      - name: verify and install the tools
+        run: |
+          set -euo pipefail
+          cd "$ARCHIVES"
+          grep " openshift-install-linux-${OKD_RELEASE}.tar.gz$" sha256sum.txt | sha256sum --check
+          printf '%s  %s\n' "$NMSTATECTL_SHA256" nmstatectl-linux-x64.zip | sha256sum --check --status
+          bin="${RUNNER_TEMP}/installer-bin"
+          mkdir -p "$bin"
+          tar -xzf "openshift-install-linux-${OKD_RELEASE}.tar.gz" -C "$bin" openshift-install
+          unzip -oq nmstatectl-linux-x64.zip nmstatectl -d "$bin"
+          chmod +x "$bin/openshift-install" "$bin/nmstatectl"
+          "$bin/openshift-install" version
+          "$bin/nmstatectl" --version
+          echo "$bin" >> "$GITHUB_PATH"
+      - name: render cluster manifests from the goldens
+        run: |-
+          set -euo pipefail
+          for dir in internal/agent/testdata/render/*/; do
+            tmp="$(mktemp -d)"
+            cp "${dir}install-config.yaml" "${dir}agent-config.yaml" "$tmp/"
+            echo "== ${dir}"
+            openshift-install agent create cluster-manifests --dir "$tmp"
+            rm -rf "$tmp"
+          done
