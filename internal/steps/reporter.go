@@ -8,8 +8,8 @@ import (
 
 // Reporter receives the step stream Orchestrator emits for the plain logger
 // or the TUI: StepStarted then StepFinished for a step that runs, StepFinished
-// alone for a skipped one, and StepProgress for the lines the orchestrator
-// forwards from a step's runner in between, serially from Run's goroutine.
+// alone for a skipped one, and StepProgress for the lines a step sends through
+// its Progress sink in between, serialised by the orchestrator.
 type Reporter interface {
 	StepStarted(id StepID, name string)
 	StepProgress(id StepID, line string)

@@ -20,6 +20,7 @@ type Orchestrator struct {
 	steps   []StepDef
 	results []StepResult
 	rep     Reporter
+	repMu   sync.Mutex // serialises StepProgress calls from a step's goroutines
 }
 
 // NewOrchestrator returns an Orchestrator streaming to rep; nil rep discards
@@ -96,11 +97,16 @@ func (o *Orchestrator) executeStep(ctx context.Context, step *StepDef) (r StepRe
 		r.Success, r.Skipped, r.SkipReason = true, true, step.skipReason()
 		return r
 	}
+	progress := func(line string) {
+		o.repMu.Lock()
+		defer o.repMu.Unlock()
+		o.rep.StepProgress(step.ID, line)
+	}
 	if step.AlreadyDone != nil {
 		done, err := step.AlreadyDone(ctx)
 		switch {
 		case err != nil:
-			o.rep.StepProgress(step.ID, "already-done check failed, proceeding: "+err.Error())
+			progress("already-done check failed, proceeding: " + err.Error())
 		case done:
 			r.Success, r.Skipped, r.SkipReason = true, true, "already done"
 			return r
@@ -109,7 +115,7 @@ func (o *Orchestrator) executeStep(ctx context.Context, step *StepDef) (r StepRe
 
 	o.rep.StepStarted(step.ID, step.Name)
 	if step.Exec != nil {
-		if err := step.Exec(ctx); err != nil {
+		if err := step.Exec(ctx, progress); err != nil {
 			r.Error = classifyStepErr(step.ID, err)
 			return r
 		}
