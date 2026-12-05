@@ -1,0 +1,348 @@
+// Package proxmoxtest provides an in-memory proxmox.Driver that records its
+// mutating calls and fails any method on demand, for engine and cli tests.
+package proxmoxtest
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"os"
+	"slices"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/qxtaiba/okdctl/internal/proxmox"
+)
+
+const (
+	statusStopped = "stopped"
+	statusRunning = "running"
+)
+
+var privileges = []string{
+	"Datastore.Allocate", "Datastore.AllocateSpace", "Datastore.AllocateTemplate", "Datastore.Audit",
+	"Group.Allocate", "Mapping.Audit", "Mapping.Modify", "Mapping.Use", "Permissions.Modify",
+	"Pool.Allocate", "Pool.Audit", "Realm.Allocate", "Realm.AllocateUser",
+	"SDN.Allocate", "SDN.Audit", "SDN.Use",
+	"Sys.AccessNetwork", "Sys.Audit", "Sys.Console", "Sys.Incoming", "Sys.Modify", "Sys.PowerMgmt", "Sys.Syslog",
+	"User.Modify",
+	"VM.Allocate", "VM.Audit", "VM.Backup", "VM.Clone", "VM.Config.CDROM", "VM.Config.CPU",
+	"VM.Config.Cloudinit", "VM.Config.Disk", "VM.Config.HWType", "VM.Config.Memory", "VM.Config.Network",
+	"VM.Config.Options", "VM.Console", "VM.Migrate", "VM.Monitor", "VM.PowerMgmt", "VM.Snapshot",
+	"VM.Snapshot.Rollback",
+}
+
+// VM is one fake VM: the spec it was created from plus its power state and
+// the ISO in its CD-ROM slot.
+type VM struct {
+	Ref    proxmox.VMRef
+	Spec   proxmox.VMSpec
+	Status string
+	CDROM  string
+}
+
+// Fake is an in-memory proxmox.Driver; Calls records every mutating call as
+// "<Method> <subject>" and Fail[method] makes that method return the error
+// instead of acting. Every method holds the mutex, so tests may read the
+// fields between calls but not concurrently with them.
+type Fake struct {
+	mu        sync.Mutex
+	VMs       map[int]*VM
+	ISOs      map[string][]proxmox.Volume
+	Calls     []string
+	Fail      map[string]error
+	Perms     proxmox.Permissions
+	NodeInfos []proxmox.NodeInfo
+	Storage   []proxmox.StorageInfo
+	Bridge    []proxmox.Bridge
+	Ver       proxmox.Version
+}
+
+var _ proxmox.Driver = (*Fake)(nil)
+
+// New returns a Fake modelling one online 64 GiB node "pve" on PVE 9.0.3 with
+// storages local-lvm (images) and local (iso), bridge vmbr0 and every
+// privilege granted on /.
+func New() *Fake {
+	root := make(map[string]bool, len(privileges))
+	for _, p := range privileges {
+		root[p] = true
+	}
+	const tib = 1 << 40
+	return &Fake{
+		VMs:   map[int]*VM{},
+		ISOs:  map[string][]proxmox.Volume{},
+		Fail:  map[string]error{},
+		Perms: proxmox.Permissions{"/": root},
+		NodeInfos: []proxmox.NodeInfo{{
+			Name: "pve", Status: "online", MemTotalMiB: 64 * 1024, CPUs: 32,
+			CPUModel: "AMD EPYC 7302P", CPUFlags: []string{"avx2", "bmi2", "fma", "movbe"},
+		}},
+		Storage: []proxmox.StorageInfo{
+			{Name: "local-lvm", Type: "lvmthin", Active: true, Content: []string{"images", "rootdir"}, AvailBytes: tib, TotalBytes: tib},
+			{Name: "local", Type: "dir", Active: true, Content: []string{"iso", "vztmpl", "backup"}, AvailBytes: tib, TotalBytes: tib},
+		},
+		Bridge: []proxmox.Bridge{{Name: "vmbr0", VLANAware: true, Active: true}},
+		Ver:    proxmox.Version{Version: "9.0.3", Release: "9.0"},
+	}
+}
+
+func (f *Fake) record(method, subject string) proxmox.Task {
+	f.Calls = append(f.Calls, method+" "+subject)
+	return proxmox.Task{Node: "pve", UPID: "UPID:pve:" + method + ":" + subject}
+}
+
+func (f *Fake) vm(vmid int) (*VM, error) {
+	vm, ok := f.VMs[vmid]
+	if !ok {
+		return nil, fmt.Errorf("vm %d: %w", vmid, proxmox.ErrNotFound)
+	}
+	return vm, nil
+}
+
+// vmOp records the call only once the fail check and the lookup pass, so a
+// refused operation leaves Calls untouched.
+func (f *Fake) vmOp(method string, ref proxmox.VMRef, mutate func(*VM)) (proxmox.Task, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.Fail[method]; err != nil {
+		return proxmox.Task{}, err
+	}
+	vm, err := f.vm(ref.VMID)
+	if err != nil {
+		return proxmox.Task{}, err
+	}
+	if mutate != nil {
+		mutate(vm)
+	}
+	return f.record(method, strconv.Itoa(ref.VMID)), nil
+}
+
+func setStatus(status string) func(*VM) {
+	return func(vm *VM) { vm.Status = status }
+}
+
+// Version implements proxmox.Driver.
+func (f *Fake) Version(context.Context) (proxmox.Version, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Ver, f.Fail["Version"]
+}
+
+// Permissions implements proxmox.Driver.
+func (f *Fake) Permissions(context.Context) (proxmox.Permissions, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Perms, f.Fail["Permissions"]
+}
+
+// Nodes implements proxmox.Driver.
+func (f *Fake) Nodes(context.Context) ([]proxmox.NodeInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.NodeInfos), f.Fail["Nodes"]
+}
+
+// Storages implements proxmox.Driver; every node reports the same pools.
+func (f *Fake) Storages(context.Context, string) ([]proxmox.StorageInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.Storage), f.Fail["Storages"]
+}
+
+// Bridges implements proxmox.Driver; every node reports the same bridges.
+func (f *Fake) Bridges(context.Context, string) ([]proxmox.Bridge, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.Bridge), f.Fail["Bridges"]
+}
+
+// ListVMs implements proxmox.Driver, in VMID order.
+func (f *Fake) ListVMs(context.Context) ([]proxmox.VMSummary, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.Fail["ListVMs"]; err != nil {
+		return nil, err
+	}
+	out := make([]proxmox.VMSummary, 0, len(f.VMs))
+	for _, vmid := range slices.Sorted(maps.Keys(f.VMs)) {
+		vm := f.VMs[vmid]
+		out = append(out, proxmox.VMSummary{
+			VMRef: vm.Ref, Type: "qemu", Name: vm.Spec.Name, Status: vm.Status,
+			Tags: []string{vm.Spec.Tag}, Pool: vm.Spec.Pool,
+			MaxMemMiB: vm.Spec.MemoryMiB, MaxCPU: vm.Spec.Cores,
+		})
+	}
+	return out, nil
+}
+
+// VMConfig implements proxmox.Driver.
+func (f *Fake) VMConfig(_ context.Context, ref proxmox.VMRef) (proxmox.VMConfig, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.Fail["VMConfig"]; err != nil {
+		return proxmox.VMConfig{}, err
+	}
+	vm, err := f.vm(ref.VMID)
+	if err != nil {
+		return proxmox.VMConfig{}, err
+	}
+	return proxmox.VMConfig{
+		Name: vm.Spec.Name, Tags: []string{vm.Spec.Tag}, MAC: vm.Spec.MAC, MACs: []string{vm.Spec.MAC},
+		CDROM: vm.CDROM, MemoryMiB: vm.Spec.MemoryMiB, Cores: vm.Spec.Cores,
+	}, nil
+}
+
+// VMPending implements proxmox.Driver; the fake queues nothing.
+func (f *Fake) VMPending(_ context.Context, ref proxmox.VMRef) ([]proxmox.Pending, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.Fail["VMPending"]; err != nil {
+		return nil, err
+	}
+	_, err := f.vm(ref.VMID)
+	return nil, err
+}
+
+// CreateVM implements proxmox.Driver: a second create of the same VMID is a
+// no-op under the same tag and an error under another.
+func (f *Fake) CreateVM(_ context.Context, node string, spec proxmox.VMSpec) (proxmox.Task, error) { //nolint:gocritic // hugeParam: Driver passes specs by value
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.Fail["CreateVM"]; err != nil {
+		return proxmox.Task{}, err
+	}
+	if have, ok := f.VMs[spec.VMID]; ok {
+		if have.Spec.Tag != spec.Tag {
+			return proxmox.Task{}, fmt.Errorf("vmid %d already used by %q (tag %s)", spec.VMID, have.Spec.Name, have.Spec.Tag)
+		}
+	} else {
+		f.VMs[spec.VMID] = &VM{
+			Ref: proxmox.VMRef{Node: node, VMID: spec.VMID}, Spec: spec, Status: statusStopped, CDROM: spec.ISOVolID,
+		}
+	}
+	return f.record("CreateVM", strconv.Itoa(spec.VMID)), nil
+}
+
+// UpdateVM implements proxmox.Driver, applying Cores, MemoryMiB and Tags.
+func (f *Fake) UpdateVM(_ context.Context, ref proxmox.VMRef, patch proxmox.VMPatch, _ string) (proxmox.Task, error) {
+	return f.vmOp("UpdateVM", ref, func(vm *VM) {
+		if patch.Cores != nil {
+			vm.Spec.Cores = *patch.Cores
+		}
+		if patch.MemoryMiB != nil {
+			vm.Spec.MemoryMiB = *patch.MemoryMiB
+		}
+		if len(patch.Tags) > 0 {
+			vm.Spec.Tag = patch.Tags[0]
+		}
+	})
+}
+
+// ResizeDisk implements proxmox.Driver.
+func (f *Fake) ResizeDisk(_ context.Context, ref proxmox.VMRef, _, _ string) (proxmox.Task, error) {
+	return f.vmOp("ResizeDisk", ref, nil)
+}
+
+// DetachISO implements proxmox.Driver.
+func (f *Fake) DetachISO(_ context.Context, ref proxmox.VMRef) (proxmox.Task, error) {
+	return f.vmOp("DetachISO", ref, func(vm *VM) { vm.CDROM = "" })
+}
+
+// DeleteVM implements proxmox.Driver.
+func (f *Fake) DeleteVM(_ context.Context, ref proxmox.VMRef) (proxmox.Task, error) {
+	return f.vmOp("DeleteVM", ref, func(*VM) { delete(f.VMs, ref.VMID) })
+}
+
+// Start implements proxmox.Driver.
+func (f *Fake) Start(_ context.Context, ref proxmox.VMRef) (proxmox.Task, error) {
+	return f.vmOp("Start", ref, setStatus(statusRunning))
+}
+
+// Shutdown implements proxmox.Driver.
+func (f *Fake) Shutdown(_ context.Context, ref proxmox.VMRef, _ time.Duration, _ bool) (proxmox.Task, error) {
+	return f.vmOp("Shutdown", ref, setStatus(statusStopped))
+}
+
+// Stop implements proxmox.Driver.
+func (f *Fake) Stop(_ context.Context, ref proxmox.VMRef) (proxmox.Task, error) {
+	return f.vmOp("Stop", ref, setStatus(statusStopped))
+}
+
+// Reset implements proxmox.Driver.
+func (f *Fake) Reset(_ context.Context, ref proxmox.VMRef) (proxmox.Task, error) {
+	return f.vmOp("Reset", ref, nil)
+}
+
+// Status implements proxmox.Driver.
+func (f *Fake) Status(_ context.Context, ref proxmox.VMRef) (proxmox.VMStatus, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.Fail["Status"]; err != nil {
+		return proxmox.VMStatus{}, err
+	}
+	vm, err := f.vm(ref.VMID)
+	if err != nil {
+		return proxmox.VMStatus{}, err
+	}
+	return proxmox.VMStatus{Status: vm.Status, QMPStatus: vm.Status}, nil
+}
+
+// WaitTask implements proxmox.Driver; every fake task has already finished.
+func (f *Fake) WaitTask(context.Context, proxmox.Task) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Fail["WaitTask"]
+}
+
+// UploadISO implements proxmox.Driver, taking the volume's size from path.
+func (f *Fake) UploadISO(_ context.Context, node, storage, path, name, _ string) (proxmox.Task, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.Fail["UploadISO"]; err != nil {
+		return proxmox.Task{}, err
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return proxmox.Task{}, fmt.Errorf("upload iso: %w", err)
+	}
+	key := node + "/" + storage
+	f.ISOs[key] = append(f.ISOs[key], proxmox.Volume{VolID: storage + ":iso/" + name, Size: info.Size()})
+	return f.record("UploadISO", key+" "+name), nil
+}
+
+// ListISOs implements proxmox.Driver.
+func (f *Fake) ListISOs(_ context.Context, node, storage string) ([]proxmox.Volume, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.ISOs[node+"/"+storage]), f.Fail["ListISOs"]
+}
+
+// DeleteVolume implements proxmox.Driver.
+func (f *Fake) DeleteVolume(_ context.Context, node, storage, volid string) (proxmox.Task, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.Fail["DeleteVolume"]; err != nil {
+		return proxmox.Task{}, err
+	}
+	key := node + "/" + storage
+	i := slices.IndexFunc(f.ISOs[key], func(v proxmox.Volume) bool { return v.VolID == volid })
+	if i < 0 {
+		return proxmox.Task{}, fmt.Errorf("volume %s: %w", volid, proxmox.ErrNotFound)
+	}
+	f.ISOs[key] = slices.Delete(f.ISOs[key], i, i+1)
+	return f.record("DeleteVolume", key+" "+volid), nil
+}
+
+// SetHA implements proxmox.Driver.
+func (f *Fake) SetHA(_ context.Context, ref proxmox.VMRef, _ proxmox.HASpec) error {
+	_, err := f.vmOp("SetHA", ref, nil)
+	return err
+}
+
+// ClearHA implements proxmox.Driver.
+func (f *Fake) ClearHA(_ context.Context, ref proxmox.VMRef) error {
+	_, err := f.vmOp("ClearHA", ref, nil)
+	return err
+}
