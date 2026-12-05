@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -64,6 +65,26 @@ func TestOpenRendezvous_BaseURLFromIPFile(t *testing.T) {
 	}
 	if r.HTTP == nil || r.HTTP.Timeout != rendezvousTimeout {
 		t.Errorf("HTTP = %+v, want timeout %v", r.HTTP, rendezvousTimeout)
+	}
+}
+
+func TestRendezvous_FormattingCarriesNoToken(t *testing.T) {
+	r, err := OpenRendezvous(writeRendezvousWorkspace(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, s := range map[string]string{
+		"%+v":       fmt.Sprintf("%+v", r),
+		"%#v":       fmt.Sprintf("%#v", r),
+		"%+v value": fmt.Sprintf("%+v", *r),
+		"Redacted":  fmt.Sprint(r.Redacted()),
+	} {
+		if strings.Contains(s, fakeWatcherToken) {
+			t.Errorf("%s leaks the token: %s", name, s)
+		}
+		if !strings.Contains(s, r.BaseURL) {
+			t.Errorf("%s = %q, want it to carry the BaseURL", name, s)
+		}
 	}
 }
 

@@ -38,6 +38,18 @@ type Rendezvous struct {
 	HTTP    *http.Client
 }
 
+type redactedRendezvous struct{ BaseURL string }
+
+// Redacted returns the non-secret fields, which logutil.RedactHandler logs in
+// place of r.
+func (r Rendezvous) Redacted() any { return redactedRendezvous{BaseURL: r.BaseURL} }
+
+// String masks the token so %v and %s cannot leak it.
+func (r Rendezvous) String() string { return fmt.Sprintf("%+v", r.Redacted()) }
+
+// GoString mirrors String so %#v also masks the token.
+func (r Rendezvous) GoString() string { return r.String() }
+
 // OpenRendezvous reads rendezvousIP and the watcher token the installer left
 // under the cluster directory.
 func OpenRendezvous(root string) (*Rendezvous, error) {
