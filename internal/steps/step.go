@@ -22,6 +22,10 @@ type StepResult struct {
 	Duration   time.Duration
 }
 
+// Progress receives one line of a running step's output for the Reporter;
+// a step may call it from any goroutine it waits on before Exec returns.
+type Progress func(line string)
+
 // StepDef is a data-driven step definition with required ID, Name, and Exec;
 // AlreadyDone runs before Exec and skips the step when true.
 type StepDef struct {
@@ -34,7 +38,7 @@ type StepDef struct {
 	// SkipReasonFunc overrides SkipReason after SkipWhen fires — use when
 	// SkipWhen folds several causes into one.
 	SkipReasonFunc func() string
-	Exec           func(ctx context.Context) error
+	Exec           func(ctx context.Context, progress Progress) error
 }
 
 // BuildSteps validates defs for NewOrchestrator. Panics on an empty ID or Name.

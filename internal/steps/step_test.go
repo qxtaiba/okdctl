@@ -10,7 +10,7 @@ import (
 
 func TestBuildSteps_PanicsOnMissingIdentity(t *testing.T) {
 	t.Parallel()
-	exec := func(_ context.Context) error { return nil }
+	exec := func(context.Context, steps.Progress) error { return nil }
 	cases := []struct {
 		name string
 		def  steps.StepDef
@@ -35,7 +35,7 @@ func TestBuildSteps_PanicsOnMissingIdentity(t *testing.T) {
 
 func TestBuildSteps_AcceptsStepWithoutAlreadyDone(t *testing.T) {
 	t.Parallel()
-	defs := []steps.StepDef{{ID: "a", Name: "a", Exec: func(_ context.Context) error { return nil }}}
+	defs := []steps.StepDef{{ID: "a", Name: "a", Exec: func(context.Context, steps.Progress) error { return nil }}}
 	if got := steps.BuildSteps(defs); len(got) != 1 || got[0].ID != "a" {
 		t.Fatalf("BuildSteps = %+v, want the single step back", got)
 	}

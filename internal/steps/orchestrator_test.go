@@ -22,15 +22,15 @@ func TestOrchestratorRun_FatalStepStopsRun(t *testing.T) {
 	defs := []steps.StepDef{
 		{
 			ID: "a", Name: "a",
-			Exec: func(_ context.Context) error { ran = append(ran, "a"); return nil },
+			Exec: func(context.Context, steps.Progress) error { ran = append(ran, "a"); return nil },
 		},
 		{
 			ID: "b", Name: "b",
-			Exec: func(_ context.Context) error { ran = append(ran, "b"); return errors.New("boom") },
+			Exec: func(context.Context, steps.Progress) error { ran = append(ran, "b"); return errors.New("boom") },
 		},
 		{
 			ID: "c", Name: "c",
-			Exec: func(_ context.Context) error { ran = append(ran, "c"); return nil },
+			Exec: func(context.Context, steps.Progress) error { ran = append(ran, "c"); return nil },
 		},
 	}
 	o := buildOrchestrator(defs)
@@ -55,11 +55,11 @@ func TestOrchestratorRun_NonFatalStepContinues(t *testing.T) {
 	defs := []steps.StepDef{
 		{
 			ID: "a", Name: "a", NonFatal: true,
-			Exec: func(_ context.Context) error { ran = append(ran, "a"); return errors.New("warn") },
+			Exec: func(context.Context, steps.Progress) error { ran = append(ran, "a"); return errors.New("warn") },
 		},
 		{
 			ID: "b", Name: "b",
-			Exec: func(_ context.Context) error { ran = append(ran, "b"); return nil },
+			Exec: func(context.Context, steps.Progress) error { ran = append(ran, "b"); return nil },
 		},
 	}
 	o := buildOrchestrator(defs)
@@ -78,7 +78,7 @@ func TestOrchestratorRun_SkipWhen(t *testing.T) {
 		{
 			ID: "a", Name: "a",
 			SkipWhen: func() bool { return true }, SkipReason: "not needed",
-			Exec: func(_ context.Context) error { ran = true; return nil },
+			Exec: func(context.Context, steps.Progress) error { ran = true; return nil },
 		},
 	}
 	o := buildOrchestrator(defs)
@@ -103,7 +103,7 @@ func TestOrchestratorRun_SkipReasonFuncResolvesFiredCause(t *testing.T) {
 			SkipWhen:       func() bool { reason = "cause that fired"; return true },
 			SkipReason:     "static or-list",
 			SkipReasonFunc: func() string { return reason },
-			Exec:           func(_ context.Context) error { return nil },
+			Exec:           func(context.Context, steps.Progress) error { return nil },
 		},
 	}
 	o := buildOrchestrator(defs)
@@ -126,7 +126,7 @@ func TestOrchestratorRun_AlreadyDoneSkipsExecute(t *testing.T) {
 		{
 			ID: "a", Name: "a",
 			AlreadyDone: func(_ context.Context) (bool, error) { return true, nil },
-			Exec:        func(_ context.Context) error { ran = true; return nil },
+			Exec:        func(context.Context, steps.Progress) error { ran = true; return nil },
 		},
 	}
 	o := buildOrchestrator(defs)
@@ -149,7 +149,7 @@ func TestOrchestratorRun_AlreadyDoneErrorProceedsToExecute(t *testing.T) {
 		{
 			ID: "a", Name: "a",
 			AlreadyDone: func(_ context.Context) (bool, error) { return false, errors.New("probe failed") },
-			Exec:        func(_ context.Context) error { ran = true; return nil },
+			Exec:        func(context.Context, steps.Progress) error { ran = true; return nil },
 		},
 	}
 	o := buildOrchestrator(defs)
@@ -176,7 +176,7 @@ func TestOrchestratorRun_ClassifiesByErrorChain(t *testing.T) {
 			t.Parallel()
 			o := buildOrchestrator([]steps.StepDef{{
 				ID: "create-vms", Name: "create VMs",
-				Exec: func(_ context.Context) error { return tc.err },
+				Exec: func(context.Context, steps.Progress) error { return tc.err },
 			}})
 			err := o.Run(context.Background())
 			d, ok := errtypes.Describe(err)
@@ -199,7 +199,7 @@ func TestOrchestratorRun_ScrubsCredentialInClassifiedMsg(t *testing.T) {
 	defs := []steps.StepDef{
 		{
 			ID: "a", Name: "a",
-			Exec: func(_ context.Context) error { return root },
+			Exec: func(context.Context, steps.Progress) error { return root },
 		},
 	}
 	o := buildOrchestrator(defs)
@@ -235,7 +235,7 @@ func TestOrchestratorRun_PreservesErrorIdentity(t *testing.T) {
 			o := buildOrchestrator([]steps.StepDef{
 				{
 					ID: "a", Name: "a",
-					Exec: func(_ context.Context) error { return tc.err },
+					Exec: func(context.Context, steps.Progress) error { return tc.err },
 				},
 			})
 			if err := o.Run(context.Background()); !errors.Is(err, tc.err) {
@@ -251,7 +251,7 @@ func TestOrchestratorRun_CtxDoneBeforeStepStopsRun(t *testing.T) {
 	defs := []steps.StepDef{
 		{
 			ID: "a", Name: "a",
-			Exec: func(_ context.Context) error { ran = true; return nil },
+			Exec: func(context.Context, steps.Progress) error { ran = true; return nil },
 		},
 	}
 	o := buildOrchestrator(defs)
@@ -263,5 +263,32 @@ func TestOrchestratorRun_CtxDoneBeforeStepStopsRun(t *testing.T) {
 	}
 	if ran {
 		t.Error("step executed despite pre-cancelled context")
+	}
+}
+
+func TestOrchestratorRun_ExecProgressReachesReporter(t *testing.T) {
+	t.Parallel()
+	rep := &recordingReporter{}
+	o := steps.NewOrchestrator(rep, steps.BuildSteps([]steps.StepDef{{
+		ID: "a", Name: "build iso",
+		Exec: func(_ context.Context, progress steps.Progress) error {
+			done := make(chan struct{})
+			go func() { defer close(done); progress("two") }()
+			progress("one")
+			<-done
+			return nil
+		},
+	}})...)
+	if err := o.Run(context.Background()); err != nil {
+		t.Fatalf("Run() = %v, want nil", err)
+	}
+	started := slices.Index(rep.events, "started a build iso")
+	if started < 0 {
+		t.Fatalf("events = %v, want StepStarted for a", rep.events)
+	}
+	for _, line := range []string{"progress a one", "progress a two"} {
+		if i := slices.Index(rep.events, line); i < started {
+			t.Errorf("events = %v, want %q after StepStarted", rep.events, line)
+		}
 	}
 }

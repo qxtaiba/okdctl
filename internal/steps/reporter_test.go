@@ -36,13 +36,13 @@ func (r *recordingReporter) StepFinished(res *steps.StepResult) {
 
 func TestOrchestratorRun_ReportsStepStream(t *testing.T) {
 	t.Parallel()
-	ok := func(context.Context) error { return nil }
+	ok := func(context.Context, steps.Progress) error { return nil }
 	rep := &recordingReporter{}
 	o := steps.NewOrchestrator(rep, steps.BuildSteps([]steps.StepDef{
 		{ID: "a", Name: "build iso", Exec: ok},
 		{ID: "b", Name: "b", SkipWhen: func() bool { return true }, SkipReason: "not needed", Exec: ok},
 		{ID: "c", Name: "c", AlreadyDone: func(context.Context) (bool, error) { return false, errors.New("probe down") }, Exec: ok},
-		{ID: "d", Name: "d", Exec: func(context.Context) error { return errors.New("boom") }},
+		{ID: "d", Name: "d", Exec: func(context.Context, steps.Progress) error { return errors.New("boom") }},
 		{ID: "e", Name: "e", Exec: ok},
 	})...)
 	if err := o.Run(context.Background()); err == nil {
