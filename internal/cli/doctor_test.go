@@ -101,14 +101,13 @@ func TestPreflightInput(t *testing.T) {
 		cfg.Provider.Proxmox.Nodes = []string{"pve1", "pve2"}
 		cfg.Provider.Proxmox.VLAN = 100
 		cfg.Provider.Proxmox.Pool = "okd"
-		cfg.Provider.Proxmox.HA = true
 		cfg.Workers.Count = 2
 		got, err := preflightInput(cfg, path)
 		if err != nil {
 			t.Fatalf("preflightInput: %v", err)
 		}
-		if got.VLAN != 100 || got.Pool != "okd" || !got.HA {
-			t.Errorf("provider block not carried: vlan=%d pool=%q ha=%v", got.VLAN, got.Pool, got.HA)
+		if got.VLAN != 100 || got.Pool != "okd" {
+			t.Errorf("provider block not carried: vlan=%d pool=%q", got.VLAN, got.Pool)
 		}
 		wantMem := map[string]int{"pve1": 2*16384 + 8192, "pve2": 16384 + 8192}
 		if !reflect.DeepEqual(got.MemoryMiBByNode, wantMem) {

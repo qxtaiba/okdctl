@@ -25,7 +25,6 @@ type PreflightInput struct {
 	Bridge          string
 	VLAN            int
 	Pool            string
-	HA              bool
 	Tag             string
 	VMIDs           []int
 	MACs            []string
@@ -189,9 +188,6 @@ func (st *preflightState) requiredPrivileges() []privReq {
 	)
 	for _, n := range in.Nodes {
 		reqs = append(reqs, privReq{path: "/nodes/" + n, priv: "Sys.Audit"})
-	}
-	if in.HA {
-		reqs = append(reqs, privReq{path: "/", priv: "Sys.Console"})
 	}
 	if pool != "" {
 		// create_vm with pool= calls check_perm_modify.

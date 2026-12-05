@@ -20,7 +20,6 @@ func PreflightInputFor(inv *model.Inventory, px *config.ProxmoxConfig, tag strin
 		Bridge:          px.Bridge,
 		VLAN:            px.VLAN,
 		Pool:            px.Pool,
-		HA:              px.HA,
 		Tag:             tag,
 		VMIDs:           make([]int, 0, len(inv.Nodes)),
 		NodeAddresses:   make(map[netip.Addr]int, len(inv.Nodes)),
