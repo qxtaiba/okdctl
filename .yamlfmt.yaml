@@ -1,4 +1,6 @@
 ---
+exclude:
+  - internal/agent/testdata
 formatter:
   type: basic
   eof_newline: true
