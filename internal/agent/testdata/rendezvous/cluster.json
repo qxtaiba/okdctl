@@ -1,0 +1,45 @@
+[
+  {
+    "id": "4f2c6d1e-9a0b-4c3d-8e7f-0123456789ab",
+    "status": "installing",
+    "status_info": "Installation in progress",
+    "hosts": [
+      {
+        "requested_hostname": "okd-master-0",
+        "status": "installing-in-progress",
+        "status_info": "Writing image to disk",
+        "role": "master",
+        "bootstrap": true,
+        "progress": {
+          "current_stage": "Writing image to disk",
+          "installation_percentage": 42
+        },
+        "inventory": "{\"interfaces\":[{\"mac_address\":\"BC:24:11:AA:00:01\",\"name\":\"ens18\"}]}"
+      },
+      {
+        "requested_hostname": "okd-master-1",
+        "status": "installing-in-progress",
+        "status_info": "Rebooting",
+        "role": "master",
+        "bootstrap": false,
+        "progress": {
+          "current_stage": "Rebooting",
+          "installation_percentage": 70
+        },
+        "inventory": "{\"interfaces\":[{\"mac_address\":\"bc:24:11:aa:00:02\",\"name\":\"ens18\"},{\"mac_address\":\"BC:24:11:AA:00:12\",\"name\":\"ens19\"}]}"
+      },
+      {
+        "requested_hostname": "okd-worker-0",
+        "status": "known",
+        "status_info": "Host is ready to be installed",
+        "role": "worker",
+        "bootstrap": false,
+        "progress": {
+          "current_stage": "",
+          "installation_percentage": 0
+        },
+        "inventory": ""
+      }
+    ]
+  }
+]
