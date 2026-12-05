@@ -125,14 +125,15 @@ func TestUpDryRun(t *testing.T) {
 		}
 	})
 
-	t.Run("failing finding exits 1 after the table", func(t *testing.T) {
+	t.Run("failing finding is a config error after the table", func(t *testing.T) {
 		h := newUpHarness(t)
 		runUpPlan = func(context.Context, *engine.Deps) (engine.Plan, error) {
 			return upPlan(t, doctorFixture[:1]), nil
 		}
 		out, err := h.run(t, "--dry-run")
-		if err == nil || err.Error() != "preflight: 1 failing check" || exitCodeFor(err) != 1 {
-			t.Fatalf("err = %v, want %q exiting 1", err, "preflight: 1 failing check")
+		var configErr *errtypes.ConfigError
+		if !errors.As(err, &configErr) || exitCodeFor(err) != 2 || !strings.Contains(err.Error(), "preflight: 1 failing check") {
+			t.Fatalf("err = %T %v (exit %d), want *errtypes.ConfigError naming the failing check and exiting 2", err, err, exitCodeFor(err))
 		}
 		for _, want := range []string{"NODE", "STEPS", "proxmox 7.4 unsupported"} {
 			if !strings.Contains(out, want) {
