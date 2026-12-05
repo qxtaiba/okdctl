@@ -11,7 +11,6 @@ func testInputs(t *testing.T, cfg *config.Config) Inputs {
 	t.Helper()
 	return Inputs{
 		Inventory:  mustBuild(t, cfg),
-		Day1:       []string{"lab-master0", "lab-master1", "lab-master2", "lab-worker0", "lab-worker1"},
 		Domain:     cfg.Cluster.Domain,
 		Network:    cfg.Networking,
 		VLAN:       cfg.Provider.Proxmox.VLAN,
@@ -46,9 +45,6 @@ func TestInputsHash_Sensitivity(t *testing.T) {
 		change bool
 	}{
 		{name: "infra id", change: true, in: func(in *Inputs) { in.Inventory.InfraID = "lab-000000" }},
-		{name: "master address", change: true, cfg: func(c *config.Config) {
-			c.Nodes = map[string]config.NodeOverride{"lab-master0": {IP: "192.168.1.200"}}
-		}},
 		{name: "api vip", change: true, cfg: func(c *config.Config) { c.Networking.APIVIP = "192.168.1.157" }},
 		{name: "ingress vip", change: true, cfg: func(c *config.Config) { c.Networking.IngressVIP = "192.168.1.157" }},
 		{name: "release", change: true, in: func(in *Inputs) { in.Release = "4.21.0" }},
@@ -64,14 +60,8 @@ func TestInputsHash_Sensitivity(t *testing.T) {
 		{name: "manifest byte", change: true, in: func(in *Inputs) { in.ExtraManifests["98-a.yaml"] = []byte("a: 2\n") }},
 		{name: "pull secret", change: true, in: func(in *Inputs) { in.PullSecret = []byte(`{"auths":{"x":{}}}`) }},
 		{name: "ssh key", change: true, in: func(in *Inputs) { in.SSHKey = []byte("ssh-ed25519 BBBB") }},
-		{name: "worker address", change: true, cfg: func(c *config.Config) {
+		{name: "worker address", cfg: func(c *config.Config) {
 			c.Nodes = map[string]config.NodeOverride{"lab-worker0": {IP: "192.168.1.200"}}
-		}},
-		{name: "worker added after day 1", cfg: func(c *config.Config) { c.Workers.Count = 3 }},
-		{name: "day-1 worker removed", change: true, cfg: func(c *config.Config) { c.Workers.Count = 1 }},
-		{name: "later worker address", cfg: func(c *config.Config) {
-			c.Workers.Count = 3
-			c.Nodes = map[string]config.NodeOverride{"lab-worker2": {IP: "192.168.1.200"}}
 		}},
 		{name: "memory", cfg: func(c *config.Config) { c.Workers.MemoryMiB = 65536 }},
 		{name: "cpu", cfg: func(c *config.Config) { c.ControlPlane.CPU = 2 }},
@@ -98,9 +88,25 @@ func TestInputsHash_Sensitivity(t *testing.T) {
 	}
 }
 
+func TestInputsHash_IgnoresWorkers(t *testing.T) {
+	none, two := testInputs(t, testConfig(0)), testInputs(t, testConfig(2))
+	if a, b := none.Hash(), two.Hash(); a != b {
+		t.Errorf("Hash with 0 workers = %s; with 2 workers = %s; want equal", a, b)
+	}
+}
+
+func TestInputsHash_ChangesWithMaster(t *testing.T) {
+	cfg := testConfig(2)
+	cfg.Nodes = map[string]config.NodeOverride{"lab-master1": {IP: "192.168.1.200"}}
+	base, moved := testInputs(t, testConfig(2)), testInputs(t, cfg)
+	if a, b := base.Hash(), moved.Hash(); a == b {
+		t.Errorf("Hash unchanged by a master address override: %s", a)
+	}
+}
+
 func TestInputsHash_Golden(t *testing.T) {
 	in := testInputs(t, testConfig(2))
-	const want = "c88ee73e015cc2d88d68ff59160adedf9ebd80ee4237ce05c446df486a006205"
+	const want = "d29af31e02ab432f50298bd2a27bf6cb2f895e649694ac710ad602ae1a0dc721"
 	if got := in.Hash(); got != want {
 		t.Errorf("Hash = %s; want %s (a change here stales every record: bump the record schema version)", got, want)
 	}

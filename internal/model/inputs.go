@@ -13,11 +13,9 @@ import (
 )
 
 // Inputs is everything baked into the agent ISO that, if changed, makes the
-// recorded cluster definition stale; Day1 names the nodes the ISO was built
-// for, what Record.Nodes stores.
+// recorded cluster definition stale.
 type Inputs struct {
 	Inventory      Inventory
-	Day1           []string
 	Domain         string
 	Network        config.NetworkingConfig
 	VLAN           int
@@ -28,11 +26,11 @@ type Inputs struct {
 }
 
 // Hash returns the sha256 hex of a canonical encoding of the ISO-baked
-// inputs: the infra-ID, the identity of every master and Day1 worker, the
-// VIPs, the domain, the machine and cluster networks, the release, the pull
-// secret, the SSH key and the extra manifests. The encoding is pinned by
-// TestInputsHash_Golden; changing it stales every record, so bump
-// recordFile.Version with it.
+// inputs: the infra-ID, the identity of every master, the VIPs, the domain,
+// the machine and cluster networks, the release, the pull secret, the SSH
+// key and the extra manifests; workers are left out because adding or
+// removing one is apply work. The encoding is pinned by TestInputsHash_Golden;
+// changing it stales every record, so bump recordFile.Version with it.
 func (in *Inputs) Hash() string {
 	h := sha256.New()
 	field := func(parts ...string) {
@@ -43,7 +41,7 @@ func (in *Inputs) Hash() string {
 	field("infra", in.Inventory.InfraID)
 	for i := range in.Inventory.Nodes {
 		n := &in.Inventory.Nodes[i]
-		if n.Role != RoleMaster && !slices.Contains(in.Day1, n.Name) {
+		if n.Role != RoleMaster {
 			continue
 		}
 		field("node", string(n.Role), strconv.Itoa(n.Index), n.Name, strconv.Itoa(n.VMID), n.MAC, n.IP.String())
