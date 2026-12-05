@@ -10,6 +10,8 @@ import (
 	"github.com/qxtaiba/okdctl/internal/workspace"
 )
 
+const installer = "openshift-install"
+
 // ISOInfo describes the built agent ISO.
 type ISOInfo struct {
 	Path   string
@@ -25,7 +27,6 @@ func ISOName(infraID string) string { return "okd-" + infraID + "-agent.iso" }
 // installer state file down to 0600. A non-zero exit surfaces as an
 // *executor.ExitError.
 func BuildISO(ctx context.Context, root string, tools *Tools, progress func(string)) (ISOInfo, error) {
-	const installer = "openshift-install"
 	// A dedicated executor: only this child needs tools.Dir on PATH (for
 	// nmstatectl) and WithEnv is a construction option, not a per-call one.
 	ex := executor.New(executor.WithEnv(tools.Env()))
