@@ -419,7 +419,7 @@ func TestUnknownCommandIsUsageErrorWithHelpHint(t *testing.T) {
 		args     []string
 		wantHint string
 	}{
-		{[]string{"up"}, "okdctl --help"},
+		{[]string{"frob"}, "okdctl --help"},
 		{[]string{"config", "frob"}, "okdctl config --help"},
 		{[]string{"releases", "frob"}, "okdctl releases --help"},
 		{[]string{"release", "frob"}, "okdctl releases --help"},

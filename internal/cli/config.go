@@ -89,8 +89,7 @@ func runConfigValidate(cmd *cobra.Command, _ []string) error {
 	result := cfg.Validate()
 	fmt.Fprintln(summaryOut, render.ValidationSummary(result))
 	if !result.IsValid() {
-		// The result stays in the Unwrap chain so callers can inspect the findings.
-		return (&errtypes.ConfigError{Msg: "config validation failed", Err: result}).WithHint("review the errors listed above")
+		return errConfigInvalid(result)
 	}
 	infraID, recorded, err := recordedInfraID(cfgFile, cfg.Cluster.Name)
 	if err != nil {

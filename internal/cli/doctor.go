@@ -93,7 +93,7 @@ func doctorFindings(cmd *cobra.Command) ([]proxmox.Finding, error) {
 		return nil, err
 	}
 	if result := validateConfig(cfg, cmd.ErrOrStderr()); !result.IsValid() {
-		return nil, (&errtypes.ConfigError{Msg: "config validation failed", Err: result}).WithHint("review the errors listed above")
+		return nil, errConfigInvalid(result)
 	}
 	in, err := preflightInput(cfg, cfgFile)
 	if err != nil {
