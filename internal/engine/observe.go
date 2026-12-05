@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/qxtaiba/okdctl/internal/errtypes"
 	"github.com/qxtaiba/okdctl/internal/model"
 	"github.com/qxtaiba/okdctl/internal/proxmox"
 	"github.com/qxtaiba/okdctl/internal/workspace"
@@ -24,7 +25,7 @@ func Observe(ctx context.Context, d *Deps) (Observation, error) {
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 	case err != nil:
-		return obs, err
+		return obs, &errtypes.ConfigError{Msg: err.Error(), Err: err}
 	default:
 		obs.Record = rec
 		vms, err := d.Driver.ListVMs(ctx)

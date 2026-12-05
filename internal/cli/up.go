@@ -31,7 +31,8 @@ keep. Re-running after an interruption resumes at the first step not yet
 done.
 
 With --dry-run the node table, the preflight findings and the step list are
-printed and nothing is written. Exits 0 when the cluster is installed or the
+printed and nothing is written under cluster/ (the run log is still
+appended). Exits 0 when the cluster is installed or the
 dry run passes, 2 when the configuration is invalid or a preflight check
 failed, 3 when Proxmox cannot be reached, 4 when the cluster or the installer
 failed, 5 when the API token is missing or rejected, 130 when interrupted and
@@ -43,7 +44,7 @@ failed, 5 when the API token is missing or rejected, 130 when interrupted and
 }
 
 func init() {
-	upCmd.Flags().BoolVar(&upDryRun, flagDryRun, false, "print the node table, the preflight findings and the steps; write nothing")
+	upCmd.Flags().BoolVar(&upDryRun, flagDryRun, false, "print the node table, the preflight findings and the steps; write nothing under cluster/")
 	rootCmd.AddCommand(upCmd)
 }
 

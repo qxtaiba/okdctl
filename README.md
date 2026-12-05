@@ -45,16 +45,16 @@ install path as new.
    time sources and the local clock. `--output json` prints the findings
    as an array.
 2. `okdctl up --dry-run` prints the node table, the step list and the
-   preflight findings and writes nothing. It exits 0 when no check fails,
-   2 when one does.
+   preflight findings and writes nothing under `cluster/` (the run log is
+   still appended). It exits 0 when no check fails, 2 when one does.
 3. `okdctl up` installs the cluster in fourteen steps: check, write
    `cluster/record.json`, pin `openshift-install`, `oc` and `nmstatectl`
    under `bin/`, render the installer inputs, build the agent ISO, upload
    it, create and start the VMs, wait for bootstrap and for the install
    (a node that stalls past the installer's own stage timeout is reset
-   once), settle the cluster, detach and delete the ISO, apply
-   `handoff/secrets` then `handoff/manifests` when `handoff.enabled` is
-   set, and hand over. It ends by printing the kubeconfig path, the
+   once), settle the cluster, apply `handoff/secrets` then
+   `handoff/manifests` when `handoff.enabled` is set, detach and delete the
+   ISO, and hand over. It ends by printing the kubeconfig path, the
    kubeadmin password path and the three DNS records to keep. A run that
    is interrupted resumes at the first step not yet done when `up` is run
    again.
@@ -65,8 +65,9 @@ Everything the install produces lives under `cluster/`, directory 0700 and
 files 0600: the record, the installer state, the ISO until `detach-media`
 removes it, and `auth/`. Delete nothing there by hand; `up` reads it to
 resume. Once a VM exists, a change to an input baked into the ISO (master
-names and addresses, VIPs, release, pull secret, SSH key, extra manifests)
-is refused; change it back or destroy the cluster.
+names and addresses, VIPs, networking (CIDRs, gateway, VLAN, DNS, NTP),
+release, pull secret, SSH key, extra manifests) is refused; change it back
+or destroy the cluster.
 
 `okdctl releases list` and `okdctl releases show` browse the OKD release
 catalogue.
