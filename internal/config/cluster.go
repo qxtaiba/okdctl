@@ -58,7 +58,6 @@ type ProxmoxConfig struct {
 	VLAN       int      `json:"vlan"`
 	CPUType    string   `json:"cpu_type"`
 	Pool       string   `json:"pool"`
-	HA         bool     `json:"ha"`
 	VMIDBase   int      `json:"vmid_base"`
 }
 
