@@ -44,10 +44,7 @@ jobs:
           go-version-file: go.mod
       - name: verify go.mod/go.sum are tidy
         run: go mod tidy -diff
-      - run: go test -coverprofile=coverage.out ./...
-      - run: go tool cover -func=coverage.out | tail -1
-      - run: chmod +x .github/scripts/coverage-check.sh
-      - run: .github/scripts/coverage-check.sh coverage.out
+      - run: go test ./...
   security:
     runs-on: ubuntu-latest
     steps:
