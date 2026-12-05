@@ -9,33 +9,67 @@ single binary with no host of its own.
 
 ## Where the project stands
 
-The installer is being rebuilt on the OKD agent-based installer with a
-direct Proxmox VE driver. The install step itself is slice 3 of that
-rebuild and has not landed yet. This binary defines a cluster and checks
-the host it will land on; it does not install one.
+okdctl installs a cluster with the OKD agent-based installer through a
+direct Proxmox VE driver. `okdctl up` runs from a macOS or Linux machine
+that reaches the Proxmox API and the cluster network; it needs no bastion.
+The first install against real hardware is still pending, so treat the
+install path as new.
 
-The workflow today, from an empty directory:
+### Before the install
 
-1. `okdctl init` opens the configuration wizard and writes `okdctl.yaml`.
-   The Proxmox API token never enters that file. The wizard writes it to
-   `okdctl.env` beside it, mode 0600, and `PROXMOX_VE_API_TOKEN` or
-   `PROXMOX_VE_INSECURE` in the environment overrides what the file holds.
-   `okdctl init --minimal` writes the three-node starter file without the
-   wizard. The wizard's review screen ends on "save and exit".
-2. `okdctl config validate` checks the file against the schema and prints
-   the node table it produces: name, role, VMID, MAC, address, host, CPU,
-   memory and disk sizes for every control-plane and worker node. The
-   MACs are a preview until the install mints the infra-ID. `okdctl config
-   show` prints the file as the loader read it.
-3. `okdctl doctor` runs the Proxmox preflight the installer relies on: API
-   token privileges, PVE version, CPU flags, free memory per host, VMID and
+- `okdctl init` opens the configuration wizard and writes `okdctl.yaml`.
+  The Proxmox API token never enters that file. The wizard writes it to
+  `okdctl.env` beside it, mode 0600, and `PROXMOX_VE_API_TOKEN` or
+  `PROXMOX_VE_INSECURE` in the environment overrides what the file holds.
+  `okdctl init --minimal` writes the three-node starter file without the
+  wizard. The wizard's review screen ends on "save and exit".
+- A pull secret file and an SSH public key, named under `files:` as
+  `pull_secret` and `ssh_public_key`. Both are baked into the ISO.
+- Three DNS records on every resolver the configuration lists:
+  `api.<cluster>.<domain>` and `api-int.<cluster>.<domain>` pointing at the
+  API VIP, `*.apps.<cluster>.<domain>` pointing at the ingress VIP. The
+  preflight queries each resolver for them directly, so `/etc/hosts`
+  entries do not count.
+- `okdctl config validate` checks the file against the schema and prints
+  the node table it produces: name, role, VMID, MAC, address, host, CPU,
+  memory and disk sizes for every control-plane and worker node. The MACs
+  are a preview until `up` mints the infra-ID. `okdctl config show` prints
+  the file as the loader read it.
+
+### Installing
+
+1. `okdctl doctor` runs the preflight read-only. On Proxmox: API token
+   privileges, PVE version, CPU flags, free memory per host, VMID and
    address collisions, storage content types and the bridge on every target
-   node. That command is read-only. `--output json` prints the findings as
-   an array.
+   node. On this machine: the three DNS names through every resolver, the
+   time sources and the local clock. `--output json` prints the findings
+   as an array.
+2. `okdctl up --dry-run` prints the node table, the step list and the
+   preflight findings and writes nothing. It exits 0 when no check fails,
+   2 when one does.
+3. `okdctl up` installs the cluster in fourteen steps: check, write
+   `cluster/record.json`, pin `openshift-install`, `oc` and `nmstatectl`
+   under `bin/`, render the installer inputs, build the agent ISO, upload
+   it, create and start the VMs, wait for bootstrap and for the install
+   (a node that stalls past the installer's own stage timeout is reset
+   once), settle the cluster, detach and delete the ISO, apply
+   `handoff/secrets` then `handoff/manifests` when `handoff.enabled` is
+   set, and hand over. It ends by printing the kubeconfig path, the
+   kubeadmin password path and the three DNS records to keep. A run that
+   is interrupted resumes at the first step not yet done when `up` is run
+   again.
+4. `okdctl kubeconfig` prints `cluster/auth/kubeconfig`; `--output-file`
+   writes it to a path instead.
+
+Everything the install produces lives under `cluster/`, directory 0700 and
+files 0600: the record, the installer state, the ISO until `detach-media`
+removes it, and `auth/`. Delete nothing there by hand; `up` reads it to
+resume. Once a VM exists, a change to an input baked into the ISO (master
+names and addresses, VIPs, release, pull secret, SSH key, extra manifests)
+is refused; change it back or destroy the cluster.
 
 `okdctl releases list` and `okdctl releases show` browse the OKD release
-catalogue. `okdctl kubeconfig` prints an installed cluster's kubeconfig
-from the workspace; nothing writes that file until the install step lands.
+catalogue.
 
 The configuration schema is v3 only. The loader refuses a v2 file and
 points at `docs/migration.md`, which maps every v2 key to its v3 home.
@@ -75,11 +109,18 @@ Go version and toolchain come from `go.mod`.
 - `internal/workspace` owns the on-disk layout under the directory that
   holds `okdctl.yaml`.
 - `internal/proxmox` is the Proxmox VE driver behind the `Driver`
-  interface, with the preflight `doctor` runs.
+  interface, with the preflight `doctor` and `up` run.
+- `internal/agent` drives the agent installer: the rendered inputs, the
+  pinned tools, the ISO, the rendezvous API and the supervised `wait-for`.
+- `internal/cluster` runs the pinned `oc` for CSR approval and the health
+  reads.
+- `internal/handoff` applies the operator's `handoff/` directories after
+  the install.
+- `internal/engine` runs `up` over the step engine and observes the
+  workspace and the Proxmox cluster.
+- `internal/steps` is the step engine and its progress reporter.
 - `internal/tui` is the wizard framework, its steps and the terminal
   styling.
-- `internal/steps` is the step engine the install will be built from.
-  Nothing in the binary runs it yet.
 
 See `docs/architecture/wizard.md` for the wizard's design.
 
