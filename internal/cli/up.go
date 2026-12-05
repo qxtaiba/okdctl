@@ -94,9 +94,8 @@ func upDeps(cmd *cobra.Command) (*engine.Deps, error) {
 	if err != nil {
 		return nil, err
 	}
-	ex := executor.New()
 	return &engine.Deps{
-		Root: root, Cfg: cfg, Driver: driver, Probe: proxmox.NetProbe(ex), Ex: ex,
+		Root: root, Cfg: cfg, Driver: driver, Probe: proxmox.NetProbe(executor.New()),
 		Reporter: steps.LogReporter(slog.Default()),
 	}, nil
 }

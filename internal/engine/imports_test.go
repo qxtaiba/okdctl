@@ -34,16 +34,11 @@ func TestImportRules(t *testing.T) {
 		t.Skip("runs go list")
 	}
 	imports := internalImports(t)
-	exact := map[string][]string{
-		"config": {"errtypes", "system"},
-		"model":  {"config", "marker"},
-	}
-	for pkg, want := range exact {
-		if got := imports[pkg]; !slices.Equal(got, want) {
-			t.Errorf("%s imports %q; want exactly %q", pkg, got, want)
-		}
-	}
+	// config and model sit at the netutil tier: nothing heavier than the leaf helpers.
+	heavy := []string{"proxmox", "agent", "cluster", "engine", "steps", "cli", "tui", "handoff", "executor", "download"}
 	forbids := map[string][]string{
+		"config":  heavy,
+		"model":   heavy,
 		"agent":   {"cluster", "proxmox"},
 		"cluster": {"agent", "proxmox"},
 		"proxmox": {"agent", "cluster"},

@@ -85,9 +85,8 @@ func (st *upState) pendingHealth(ctx context.Context) (string, error) {
 	return strings.Join(pending, "; "), nil
 }
 
-// poll runs check at once and then every tick until it reports nothing
-// pending or the budget ends; each pending state is one progress line, a
-// read failure is reported once until it changes or a read succeeds.
+// poll runs check now and every tick until nothing is pending or the budget
+// ends, reporting each pending state and a read failure once until it changes.
 func poll(ctx context.Context, every, budget time.Duration, progress steps.Progress, what string,
 	check func(context.Context) (pending string, err error),
 ) error {

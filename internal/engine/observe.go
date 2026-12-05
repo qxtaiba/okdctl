@@ -15,9 +15,9 @@ import (
 
 const clusterProbeTimeout = 15 * time.Second
 
-// Observe reads the cluster record, the VMs carrying its tag and whether the
-// installed cluster answers; a failed Proxmox query is an error, never an
-// empty observation.
+// Observe reads the cluster record, the VMs carrying its tag, where its
+// install media still lives and whether the installed cluster answers; a
+// failed Proxmox query is an error, never an empty observation.
 func Observe(ctx context.Context, d *Deps) (Observation, error) {
 	var obs Observation
 	rec, err := model.LoadRecord(workspace.RecordPath(d.Root))
@@ -32,6 +32,13 @@ func Observe(ctx context.Context, d *Deps) (Observation, error) {
 			return obs, fmt.Errorf("list vms: %w", err)
 		}
 		obs.VMs = taggedVMs(vms, rec.InfraID)
+		inv, err := model.Build(d.Cfg, rec.InfraID)
+		if err != nil {
+			return obs, fmt.Errorf("build node model: %w", err)
+		}
+		if obs.MediaDetached, err = newMedia(d, &inv).detached(ctx, obs.VMs); err != nil {
+			return obs, err
+		}
 	}
 	obs.ClusterUp = clusterUp(ctx, d)
 	return obs, nil
@@ -48,7 +55,7 @@ func taggedVMs(vms []proxmox.VMSummary, tag string) []proxmox.VMSummary {
 func clusterUp(ctx context.Context, d *Deps) bool {
 	tools := d.tools()
 	for _, path := range []string{workspace.KubeconfigPath(d.Root), tools.Path("oc")} {
-		if _, err := os.Stat(path); err != nil {
+		if !present(path) {
 			return false
 		}
 	}
