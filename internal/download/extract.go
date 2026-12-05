@@ -45,6 +45,16 @@ func verifyResolvedLink(destDir, rel string) error {
 	return nil
 }
 
+// entryPath cleans an archive entry name and refuses one that would land
+// outside the extraction root.
+func entryPath(name string) (string, error) {
+	clean := filepath.Clean(name)
+	if filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, ".."+string(os.PathSeparator)) {
+		return "", fmt.Errorf("archive entry attempts to escape destination: %s", name)
+	}
+	return clean, nil
+}
+
 // processTarEntry writes one tar entry through root, which scopes filesystem
 // ops to destDir via openat2 (kernel-enforced, not textual). Symlinks also get
 // a textual pre-check plus an EvalSymlinks post-check, since os.Root validates
@@ -64,9 +74,9 @@ func processTarEntry(root *os.Root, tarReader *tar.Reader, header *tar.Header, s
 		return nil
 	}
 
-	clean := filepath.Clean(name)
-	if filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, ".."+string(os.PathSeparator)) {
-		return fmt.Errorf("archive entry attempts to escape destination: %s", name)
+	clean, err := entryPath(name)
+	if err != nil {
+		return err
 	}
 
 	switch header.Typeflag {
