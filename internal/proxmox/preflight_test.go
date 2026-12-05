@@ -73,7 +73,7 @@ func (f *fakeDriver) VMConfig(_ context.Context, ref VMRef) (VMConfig, error) {
 }
 
 type fakeProbe struct {
-	alive                 map[netip.Addr]bool
+	alive                 map[netip.Addr]Liveness
 	errs                  map[netip.Addr]error
 	dns                   map[string][]netip.Addr
 	dnsErrs               map[string]error
@@ -90,7 +90,7 @@ const (
 
 func goodProbe() fakeProbe {
 	return fakeProbe{
-		alive: map[netip.Addr]bool{}, errs: map[netip.Addr]error{},
+		alive: map[netip.Addr]Liveness{}, errs: map[netip.Addr]error{},
 		dns: map[string][]netip.Addr{
 			testResolver + " api." + testFQDN:     {netip.MustParseAddr("10.0.0.5")},
 			testResolver + " api-int." + testFQDN: {netip.MustParseAddr("10.0.0.5")},
@@ -101,7 +101,7 @@ func goodProbe() fakeProbe {
 	}
 }
 
-func (p fakeProbe) Alive(_ context.Context, addr netip.Addr) (bool, error) {
+func (p fakeProbe) Alive(_ context.Context, addr netip.Addr) (Liveness, error) {
 	if p.inflight != nil {
 		n := p.inflight.Add(1)
 		for old := p.maxInflight.Load(); n > old && !p.maxInflight.CompareAndSwap(old, n); old = p.maxInflight.Load() {
@@ -465,15 +465,22 @@ func TestPreflight(t *testing.T) {
 		{
 			name: "address in use",
 			mutate: func(_ *fakeDriver, _ *PreflightInput, p *fakeProbe) {
-				p.alive[netip.MustParseAddr("10.0.0.5")] = true
+				p.alive[netip.MustParseAddr("10.0.0.5")] = Answered
 			},
 			want: []Finding{{"address-in-use", "fail", "address 10.0.0.5 answers ping"}},
+		},
+		{
+			name: "address with only a neighbour-table entry warns",
+			mutate: func(_ *fakeDriver, _ *PreflightInput, p *fakeProbe) {
+				p.alive[netip.MustParseAddr("10.0.0.5")] = NeighbourOnly
+			},
+			want: []Finding{{"address-in-use", "warn", "address 10.0.0.5 has a neighbour-table entry but does not answer ping"}},
 		},
 		{
 			name: "addresses in use are reported in address order",
 			mutate: func(_ *fakeDriver, _ *PreflightInput, p *fakeProbe) {
 				for _, a := range []string{"10.0.0.11", "10.0.0.5", "10.0.0.10"} {
-					p.alive[netip.MustParseAddr(a)] = true
+					p.alive[netip.MustParseAddr(a)] = Answered
 				}
 			},
 			want: []Finding{
@@ -486,9 +493,9 @@ func TestPreflight(t *testing.T) {
 			name: "addresses of the cluster's own running vms are skipped",
 			mutate: func(d *fakeDriver, _ *PreflightInput, p *fakeProbe) {
 				d.vms[0].VMID, d.vms[0].Tags = 101, []string{"okd-grappleberry"}
-				p.alive[netip.MustParseAddr("10.0.0.10")] = true
-				p.alive[netip.MustParseAddr("10.0.0.5")] = true
-				p.alive[netip.MustParseAddr("10.0.0.11")] = true
+				p.alive[netip.MustParseAddr("10.0.0.10")] = Answered
+				p.alive[netip.MustParseAddr("10.0.0.5")] = Answered
+				p.alive[netip.MustParseAddr("10.0.0.11")] = Answered
 			},
 			want: []Finding{{"address-in-use", "fail", "address 10.0.0.11 answers ping"}},
 		},
@@ -496,8 +503,8 @@ func TestPreflight(t *testing.T) {
 			name: "addresses of the cluster's own stopped vms still count",
 			mutate: func(d *fakeDriver, _ *PreflightInput, p *fakeProbe) {
 				d.vms[0].VMID, d.vms[0].Tags, d.vms[0].Status = 101, []string{"okd-grappleberry"}, "stopped"
-				p.alive[netip.MustParseAddr("10.0.0.10")] = true
-				p.alive[netip.MustParseAddr("10.0.0.5")] = true
+				p.alive[netip.MustParseAddr("10.0.0.10")] = Answered
+				p.alive[netip.MustParseAddr("10.0.0.5")] = Answered
 			},
 			want: []Finding{
 				{"address-in-use", "fail", "address 10.0.0.5 answers ping"},
@@ -507,7 +514,7 @@ func TestPreflight(t *testing.T) {
 		{
 			name: "address check inconclusive warns per cause",
 			mutate: func(_ *fakeDriver, _ *PreflightInput, p *fakeProbe) {
-				p.alive[netip.MustParseAddr("10.0.0.6")] = true
+				p.alive[netip.MustParseAddr("10.0.0.6")] = Answered
 				p.errs[netip.MustParseAddr("10.0.0.11")] = errors.New("ping: executable file not found")
 				p.errs[netip.MustParseAddr("10.0.0.5")] = errors.New("ping: executable file not found")
 				p.errs[netip.MustParseAddr("10.0.0.10")] = errors.New("ping exit 2: connect: Network is unreachable")
@@ -751,9 +758,9 @@ type cancellingProbe struct {
 	cancel context.CancelFunc
 }
 
-func (p *cancellingProbe) Alive(ctx context.Context, _ netip.Addr) (bool, error) {
+func (p *cancellingProbe) Alive(ctx context.Context, _ netip.Addr) (Liveness, error) {
 	p.cancel()
-	return false, ctx.Err()
+	return NoReply, ctx.Err()
 }
 
 func TestPreflightReturnsCancellation(t *testing.T) {

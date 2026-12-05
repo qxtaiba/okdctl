@@ -412,12 +412,12 @@ func (st *preflightState) checkMACCollision(ctx context.Context, d Driver, out *
 
 func (st *preflightState) checkAddresses(ctx context.Context, probe Probe, out *findings) {
 	addrs := st.unownedAddresses()
-	alive := make([]bool, len(addrs))
+	live := make([]Liveness, len(addrs))
 	errs := make([]error, len(addrs))
 	var g errgroup.Group
 	g.SetLimit(pingConcurrency)
 	for i, a := range addrs {
-		g.Go(func() error { alive[i], errs[i] = probe.Alive(ctx, a); return nil })
+		g.Go(func() error { live[i], errs[i] = probe.Alive(ctx, a); return nil })
 	}
 	_ = g.Wait() // Alive's error is a finding, not a failure, so nothing to collect
 	inconclusive := map[string][]string{}
@@ -430,8 +430,10 @@ func (st *preflightState) checkAddresses(ctx context.Context, probe Probe, out *
 				causes = append(causes, cause)
 			}
 			inconclusive[cause] = append(inconclusive[cause], a.String())
-		case alive[i]:
+		case live[i] == Answered:
 			out.add("address-in-use", "address %s answers ping", a)
+		case live[i] == NeighbourOnly:
+			out.warn("address-in-use", "address %s has a neighbour-table entry but does not answer ping", a)
 		}
 	}
 	for _, cause := range causes {
