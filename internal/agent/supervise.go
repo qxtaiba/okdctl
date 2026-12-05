@@ -57,7 +57,8 @@ type supervisor struct {
 	hosts map[string]*hostTrack
 
 	readErr, csrErr string // last reported failure; repeats stay silent until it changes or clears
-	changed         bool   // a known host moved Stage or Percent during this attempt
+	baselined       bool   // the first successful read only seeds hosts; later arrivals are progress
+	changed         bool   // a host joined or moved Stage or Percent during this attempt
 }
 
 // Supervise runs openshift-install agent wait-for phase up to three times,
@@ -134,6 +135,7 @@ func (s *supervisor) tick(ctx context.Context) {
 	for i := range cs.Hosts {
 		s.observe(ctx, &cs.Hosts[i], now)
 	}
+	s.baselined = true
 }
 
 // reportOnce emits prefix+err once per distinct message and re-arms on nil;
@@ -158,7 +160,10 @@ func (s *supervisor) observe(ctx context.Context, h *HostStatus, now time.Time) 
 		t = &hostTrack{stageSince: now}
 		s.hosts[h.Name] = t
 	}
-	moved := seen && (t.last.Stage != h.Stage || t.last.Percent != h.Percent)
+	moved := s.baselined
+	if seen {
+		moved = t.last.Stage != h.Stage || t.last.Percent != h.Percent
+	}
 	if moved {
 		s.changed = true
 	}

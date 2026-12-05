@@ -26,6 +26,8 @@ type fakeRendezvous struct {
 	reads       int
 	bumpPercent bool
 	fail500     int
+	appendAt    int // read number after which appendHost joins the list
+	appendHost  rendezvousHost
 }
 
 func (f *fakeRendezvous) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
@@ -36,6 +38,9 @@ func (f *fakeRendezvous) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
+	if f.appendAt > 0 && f.reads == f.appendAt {
+		f.hosts = append(f.hosts, f.appendHost)
+	}
 	if f.bumpPercent && len(f.hosts) > 0 {
 		f.hosts[0].Progress.InstallationPercentage = f.reads
 	}
@@ -43,7 +48,11 @@ func (f *fakeRendezvous) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 }
 
 func installingHost(stage string, bootstrap bool) rendezvousHost {
-	h := rendezvousHost{RequestedHostname: "okd-master-0", Status: "installing-in-progress", StatusInfo: stage, Bootstrap: bootstrap}
+	return namedHost("okd-master-0", stage, bootstrap)
+}
+
+func namedHost(name, stage string, bootstrap bool) rendezvousHost {
+	h := rendezvousHost{RequestedHostname: name, Status: "installing-in-progress", StatusInfo: stage, Bootstrap: bootstrap}
 	h.Progress.CurrentStage = stage
 	h.Progress.InstallationPercentage = 50
 	return h
@@ -168,6 +177,22 @@ func TestSupervise_RerunsWaitForOnProgress(t *testing.T) {
 	}
 	if got := h.count("host okd-master-0: installing-in-progress Installing "); got < 2 {
 		t.Errorf("host lines = %d; want one per percent change\n%s", got, strings.Join(h.lines, "\n"))
+	}
+}
+
+func TestSupervise_RerunsWaitForWhenAHostAppears(t *testing.T) {
+	h := newSuperviseHarness(t, "timeout", "exit 0")
+	h.rv.hosts = []rendezvousHost{installingHost("Installing", false)}
+	h.rv.appendAt = 3
+	h.rv.appendHost = namedHost("okd-master-1", "Starting installation", false)
+	if err := Supervise(context.Background(), h.deps, PhaseBootstrap); err != nil {
+		t.Fatalf("Supervise: %v", err)
+	}
+	if got := h.count("attempt "); got != 2 {
+		t.Errorf("attempts = %d; want 2\n%s", got, strings.Join(h.lines, "\n"))
+	}
+	if !h.has("host okd-master-1: installing-in-progress Starting installation 50% Starting installation") {
+		t.Errorf("progress = %q; want the new host's line", h.lines)
 	}
 }
 
