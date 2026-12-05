@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/qxtaiba/okdctl/internal/engine"
+	"github.com/qxtaiba/okdctl/internal/errtypes"
 	"github.com/qxtaiba/okdctl/internal/executor"
 	"github.com/qxtaiba/okdctl/internal/proxmox"
 	"github.com/qxtaiba/okdctl/internal/steps"
@@ -31,10 +32,10 @@ done.
 
 With --dry-run the node table, the preflight findings and the step list are
 printed and nothing is written. Exits 0 when the cluster is installed or the
-dry run passes, 1 when a preflight check failed or the install failed, 2 when
-the configuration is invalid, 3 when Proxmox cannot be reached, 4 when the
-cluster or the installer failed, 5 when the API token is missing or rejected
-and 130 when interrupted.`,
+dry run passes, 2 when the configuration is invalid or a preflight check
+failed, 3 when Proxmox cannot be reached, 4 when the cluster or the installer
+failed, 5 when the API token is missing or rejected, 130 when interrupted and
+1 on any other failure.`,
 	Example: `  okdctl up
   okdctl up --dry-run`,
 	Args: cobra.NoArgs,
@@ -126,7 +127,10 @@ func printPlan(w io.Writer, plan *engine.Plan) error {
 	if err := printFindings(w, tui.FormatText, plan.Findings); err != nil {
 		return err
 	}
-	return findingsError(plan.Findings)
+	if err := findingsError(plan.Findings); err != nil {
+		return (&errtypes.ConfigError{Msg: err.Error(), Err: err}).WithHint("review the failing checks listed above")
+	}
+	return nil
 }
 
 func printResult(w io.Writer, result *engine.Result) error {
