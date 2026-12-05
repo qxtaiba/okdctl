@@ -1,0 +1,171 @@
+{
+  "apiVersion": "v1",
+  "kind": "List",
+  "metadata": {
+    "resourceVersion": ""
+  },
+  "items": [
+    {
+      "apiVersion": "config.openshift.io/v1",
+      "kind": "ClusterOperator",
+      "metadata": {
+        "name": "authentication",
+        "resourceVersion": "41203",
+        "uid": "0b5a9c1e-7d2f-4e8a-9b3c-1d2e3f4a5b6c"
+      },
+      "spec": {},
+      "status": {
+        "conditions": [
+          {
+            "lastTransitionTime": "2026-12-05T10:41:09Z",
+            "reason": "AsExpected",
+            "status": "False",
+            "type": "Degraded"
+          },
+          {
+            "lastTransitionTime": "2026-12-05T10:41:09Z",
+            "reason": "AsExpected",
+            "status": "False",
+            "type": "Progressing"
+          },
+          {
+            "lastTransitionTime": "2026-12-05T10:40:12Z",
+            "reason": "AsExpected",
+            "status": "True",
+            "type": "Available"
+          },
+          {
+            "lastTransitionTime": "2026-12-05T10:22:51Z",
+            "reason": "AsExpected",
+            "status": "True",
+            "type": "Upgradeable"
+          }
+        ],
+        "versions": [
+          {
+            "name": "operator",
+            "version": "4.21.0-okd-scos.1"
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "config.openshift.io/v1",
+      "kind": "ClusterOperator",
+      "metadata": {
+        "name": "console",
+        "resourceVersion": "41077",
+        "uid": "1c6b0d2f-8e3a-4f9b-ac4d-2e3f4a5b6c7d"
+      },
+      "spec": {},
+      "status": {
+        "conditions": [
+          {
+            "lastTransitionTime": "2026-12-05T10:39:44Z",
+            "reason": "AsExpected",
+            "status": "False",
+            "type": "Degraded"
+          },
+          {
+            "lastTransitionTime": "2026-12-05T10:41:30Z",
+            "message": "SyncLoopRefreshProgressing: Working toward version 4.21.0-okd-scos.1, 1 replicas available",
+            "reason": "SyncLoopRefresh_InProgress",
+            "status": "True",
+            "type": "Progressing"
+          },
+          {
+            "lastTransitionTime": "2026-12-05T10:40:51Z",
+            "reason": "AsExpected",
+            "status": "True",
+            "type": "Available"
+          },
+          {
+            "lastTransitionTime": "2026-12-05T10:22:58Z",
+            "reason": "AsExpected",
+            "status": "True",
+            "type": "Upgradeable"
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "config.openshift.io/v1",
+      "kind": "ClusterOperator",
+      "metadata": {
+        "name": "ingress",
+        "resourceVersion": "40812",
+        "uid": "2d7c1e30-9f4b-4a0c-bd5e-3f4a5b6c7d8e"
+      },
+      "spec": {},
+      "status": {
+        "conditions": [
+          {
+            "lastTransitionTime": "2026-12-05T10:36:02Z",
+            "message": "The \"default\" ingress controller reports Available=False: IngressControllerUnavailable: One or more status conditions indicate unavailable: DeploymentAvailable=False (DeploymentUnavailable: The deployment has Available status condition set to False (reason: MinimumReplicasUnavailable) with message: Deployment does not have minimum availability.)",
+            "reason": "IngressUnavailable",
+            "status": "False",
+            "type": "Available"
+          },
+          {
+            "lastTransitionTime": "2026-12-05T10:36:02Z",
+            "message": "ingresscontroller \"default\" is progressing: IngressControllerProgressing: One or more status conditions indicate progressing: DeploymentRollingOut=True (DeploymentRollingOut: Waiting for router deployment rollout to finish: 0 of 2 updated replica(s) are available...\n).",
+            "reason": "IngressControllerProgressing",
+            "status": "True",
+            "type": "Progressing"
+          },
+          {
+            "lastTransitionTime": "2026-12-05T10:36:02Z",
+            "reason": "IngressNotDegraded",
+            "status": "False",
+            "type": "Degraded"
+          },
+          {
+            "lastTransitionTime": "2026-12-05T10:36:02Z",
+            "reason": "IngressControllersUpgradeable",
+            "status": "True",
+            "type": "Upgradeable"
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "config.openshift.io/v1",
+      "kind": "ClusterOperator",
+      "metadata": {
+        "name": "monitoring",
+        "resourceVersion": "41190",
+        "uid": "3e8d2f41-a05c-4b1d-ce6f-4a5b6c7d8e9f"
+      },
+      "spec": {},
+      "status": {
+        "conditions": [
+          {
+            "lastTransitionTime": "2026-12-05T10:38:15Z",
+            "reason": "RollOutDone",
+            "status": "True",
+            "type": "Available"
+          },
+          {
+            "lastTransitionTime": "2026-12-05T10:38:15Z",
+            "reason": "RollOutDone",
+            "status": "False",
+            "type": "Progressing"
+          },
+          {
+            "lastTransitionTime": "2026-12-05T10:41:48Z",
+            "message": "UpdatingPrometheus: Prometheus \"openshift-monitoring/k8s\": NoPodReady: shard 0: pod prometheus-k8s-1: 0/3 nodes are available: 3 node(s) didn't match pod anti-affinity rules.",
+            "reason": "UpdatingPrometheusFailed",
+            "status": "True",
+            "type": "Degraded"
+          },
+          {
+            "lastTransitionTime": "2026-12-05T10:38:15Z",
+            "reason": "RollOutDone",
+            "status": "True",
+            "type": "Upgradeable"
+          }
+        ]
+      }
+    }
+  ]
+}

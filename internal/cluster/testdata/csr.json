@@ -1,0 +1,98 @@
+{
+  "apiVersion": "v1",
+  "kind": "List",
+  "metadata": {
+    "resourceVersion": ""
+  },
+  "items": [
+    {
+      "apiVersion": "certificates.k8s.io/v1",
+      "kind": "CertificateSigningRequest",
+      "metadata": {
+        "creationTimestamp": "2026-12-05T10:12:41Z",
+        "generateName": "csr-",
+        "name": "csr-7kq2n",
+        "resourceVersion": "18231",
+        "uid": "3f3c2f0e-1b1a-4c58-9f6d-2b8f0c1d7e11"
+      },
+      "spec": {
+        "groups": [
+          "system:serviceaccounts",
+          "system:serviceaccounts:openshift-machine-config-operator",
+          "system:authenticated"
+        ],
+        "request": "REQUEST_PEM_BASE64",
+        "signerName": "kubernetes.io/kube-apiserver-client-kubelet",
+        "usages": [
+          "digital signature",
+          "client auth"
+        ],
+        "username": "system:serviceaccount:openshift-machine-config-operator:node-bootstrapper"
+      },
+      "status": {}
+    },
+    {
+      "apiVersion": "certificates.k8s.io/v1",
+      "kind": "CertificateSigningRequest",
+      "metadata": {
+        "creationTimestamp": "2026-12-05T10:13:02Z",
+        "generateName": "csr-",
+        "name": "csr-x9v4p",
+        "resourceVersion": "18402",
+        "uid": "9a7d1c22-5e0b-4f6a-8c3d-0e1f2a3b4c5d"
+      },
+      "spec": {
+        "groups": [
+          "system:nodes",
+          "system:authenticated"
+        ],
+        "request": "REQUEST_PEM_BASE64",
+        "signerName": "kubernetes.io/kubelet-serving",
+        "usages": [
+          "digital signature",
+          "server auth"
+        ],
+        "username": "system:node:lab-master0"
+      },
+      "status": {}
+    },
+    {
+      "apiVersion": "certificates.k8s.io/v1",
+      "kind": "CertificateSigningRequest",
+      "metadata": {
+        "creationTimestamp": "2026-12-05T09:58:17Z",
+        "generateName": "csr-",
+        "name": "csr-b2m8z",
+        "resourceVersion": "16077",
+        "uid": "c1d2e3f4-0a1b-4c2d-8e3f-4a5b6c7d8e9f"
+      },
+      "spec": {
+        "groups": [
+          "system:serviceaccounts",
+          "system:serviceaccounts:openshift-machine-config-operator",
+          "system:authenticated"
+        ],
+        "request": "REQUEST_PEM_BASE64",
+        "signerName": "kubernetes.io/kube-apiserver-client-kubelet",
+        "usages": [
+          "digital signature",
+          "client auth"
+        ],
+        "username": "system:serviceaccount:openshift-machine-config-operator:node-bootstrapper"
+      },
+      "status": {
+        "certificate": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUIuLi4KLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=",
+        "conditions": [
+          {
+            "lastTransitionTime": "2026-12-05T09:58:18Z",
+            "lastUpdateTime": "2026-12-05T09:58:18Z",
+            "message": "This CSR was approved by the assisted-installer-controller",
+            "reason": "NodeCSRApprove",
+            "status": "True",
+            "type": "Approved"
+          }
+        ]
+      }
+    }
+  ]
+}
