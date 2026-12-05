@@ -250,15 +250,6 @@ endpoint, token and TLS toggle the proxmox step collected, through
 The wizard owns no Proxmox client of its own. A missing endpoint or token
 is reported in the step, and a failed attempt retries on re-entry.
 
-## HA lives on the proxmox step
-
-The proxmox step's `ha` toggle, in its `advanced` section, sets
-`provider.proxmox.ha`. In particular, HA needs a multi-node Proxmox
-cluster, since a single host cannot relocate anything, and once enabled
-ha-manager supersedes the per-VM `startup{}` ordering on any HA-triggered
-relocation. The `advanced settings` step holds the cluster networks, the
-node lifecycle hook and the install options, not HA.
-
 ## Scrolling to the focused field: LineSpan and SpanProvider
 
 The wizard keeps the focused field on screen by asking the active step

@@ -27,7 +27,6 @@ and with them every key that configured them.
 | `provider.proxmox.iso_storage` | same | |
 | `provider.proxmox.bridge` | same | Now required. |
 | `provider.proxmox.cpu_type` | same | `host` or `x86-64-v3` and newer. |
-| `provider.proxmox.ha_enabled` | `provider.proxmox.ha` | |
 | `provider.proxmox.additional_networks[].vlan_tag` | `provider.proxmox.vlan` | One tag for the single NIC; `0` means untagged. |
 | `topology.vm_id_base` | `provider.proxmox.vmid_base` | Masters take `+10..12`, workers `+100+i`. |
 | `topology.control_plane.cpu` | `control_plane.cpu` | |
