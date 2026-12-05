@@ -104,7 +104,7 @@ func goodDriver() *fakeDriver {
 	flags := []string{"fpu", "avx2", "bmi2", "fma", "movbe", "sse4_2"}
 	return &fakeDriver{
 		perms: Permissions{
-			"/": {"Sys.Audit": true, "Sys.Console": true},
+			"/": {"Sys.Audit": true},
 			"/vms": {
 				"VM.Allocate": true, "VM.Audit": true, "VM.PowerMgmt": true,
 				"VM.Config.CDROM": true, "VM.Config.CPU": true, "VM.Config.Disk": true, "VM.Config.HWType": true,
@@ -139,7 +139,7 @@ func goodDriver() *fakeDriver {
 func goodInput() PreflightInput {
 	return PreflightInput{
 		Nodes: []string{"pve1", "pve2"}, Storage: "ceph", ISOStorage: "local", Bridge: "vmbr0", VLAN: 100,
-		Pool: "okd", HA: true, Tag: "okd-grappleberry",
+		Pool: "okd", Tag: "okd-grappleberry",
 		VMIDs: []int{101, 102, 103},
 		MACs:  []string{"BC:24:11:00:00:01", "BC:24:11:00:00:02", "BC:24:11:00:00:03"},
 		NodeAddresses: map[netip.Addr]int{
@@ -211,11 +211,10 @@ func TestPreflight(t *testing.T) {
 			},
 		},
 		{
-			name: "permissions conditional privileges skipped",
+			name: "permissions pool privilege skipped without a pool",
 			mutate: func(d *fakeDriver, in *PreflightInput, _ *fakePinger) {
-				delete(d.perms["/"], "Sys.Console")
 				delete(d.perms, "/pool/okd")
-				in.HA, in.Pool = false, ""
+				in.Pool = ""
 			},
 		},
 		{
