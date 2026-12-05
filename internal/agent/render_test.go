@@ -15,7 +15,7 @@ import (
 const (
 	testInfraID    = "lab-9f3a1c"
 	testPullSecret = `{"auths":{"registry.example":{"auth":"Zm9vOmJhcg=="}}}`
-	testSSHKey     = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGolden okdctl"
+	testSSHKey     = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHOwTnV4aMCOpfu75ZVipPPDHWOU9MUdXloUa6MGF/Dc okdctl-golden"
 )
 
 func labConfig(mutate func(*config.Config)) *config.Config {

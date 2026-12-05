@@ -40,4 +40,5 @@ platform:
     ingressVIPs:
     - 192.168.1.159
 pullSecret: '{"auths":{"registry.example":{"auth":"Zm9vOmJhcg=="}}}'
-sshKey: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGolden okdctl
+sshKey: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHOwTnV4aMCOpfu75ZVipPPDHWOU9MUdXloUa6MGF/Dc
+  okdctl-golden
