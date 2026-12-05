@@ -22,7 +22,7 @@ var ErrInfraID = errors.New("infra-id is not <cluster>-<6 hex>")
 // the MACs it yields are a preview and SaveRecord refuses it.
 const PreviewInfraID = "preview"
 
-var recordFile = marker.File{Label: "cluster record", Version: "1"}
+var recordFile = marker.File{Label: "cluster record", Version: "2"}
 
 // Record is the on-disk identity of a cluster, written by up before its first
 // Proxmox write; Nodes names the day-1 nodes, masters then workers, so a

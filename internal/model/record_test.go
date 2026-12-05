@@ -65,29 +65,29 @@ func TestLoadRecord_Errors(t *testing.T) {
 		{name: "missing file", wantIs: os.ErrNotExist},
 		{
 			name:    "empty infra id",
-			seed:    `{"schema_version":"1","cluster_name":"lab","infra_id":"","cluster":"lab"}`,
+			seed:    `{"schema_version":"2","cluster_name":"lab","infra_id":"","cluster":"lab"}`,
 			wantIs:  ErrInfraID,
 			wantMsg: `infra_id ""`,
 		},
 		{
 			name:   "infra id of another cluster",
-			seed:   `{"schema_version":"1","cluster_name":"lab","infra_id":"other-a1b2c3","cluster":"lab"}`,
+			seed:   `{"schema_version":"2","cluster_name":"lab","infra_id":"other-a1b2c3","cluster":"lab"}`,
 			wantIs: ErrInfraID,
 		},
 		{
 			name:   "infra id with uppercase hex",
-			seed:   `{"schema_version":"1","cluster_name":"lab","infra_id":"lab-A1B2C3","cluster":"lab"}`,
+			seed:   `{"schema_version":"2","cluster_name":"lab","infra_id":"lab-A1B2C3","cluster":"lab"}`,
 			wantIs: ErrInfraID,
 		},
 		{
 			name:    "cluster name mismatch",
-			seed:    `{"schema_version":"1","cluster_name":"other","infra_id":"lab-a1b2c3","cluster":"lab"}`,
+			seed:    `{"schema_version":"2","cluster_name":"other","infra_id":"lab-a1b2c3","cluster":"lab"}`,
 			wantIs:  ErrRecordMismatch,
 			wantMsg: `(envelope "other", record "lab")`,
 		},
 		{
 			name:    "empty cluster name",
-			seed:    `{"schema_version":"1","infra_id":"lab-a1b2c3","cluster":"lab"}`,
+			seed:    `{"schema_version":"2","infra_id":"lab-a1b2c3","cluster":"lab"}`,
 			notIs:   []error{os.ErrNotExist, ErrRecordMismatch},
 			wantMsg: "record has no cluster name",
 			notMsg:  "different cluster",
@@ -132,6 +132,17 @@ func TestLoadRecord_Errors(t *testing.T) {
 				t.Errorf("err = %q; must not contain %q", err, tc.notMsg)
 			}
 		})
+	}
+}
+
+func TestLoadRecord_RefusesVersion1(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "record.json")
+	seed := `{"schema_version":"1","cluster_name":"lab","infra_id":"lab-a1b2c3","cluster":"lab","nodes":["lab-master0"]}`
+	if err := os.WriteFile(path, []byte(seed), 0o600); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if _, err := LoadRecord(path); !errors.Is(err, marker.ErrSchemaVersion) {
+		t.Errorf("LoadRecord = %v; want marker.ErrSchemaVersion", err)
 	}
 }
 
