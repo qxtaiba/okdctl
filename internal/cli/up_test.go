@@ -101,8 +101,8 @@ func (h *upHarness) assertDeps(t *testing.T) {
 	if h.deps.Root != cwd || h.deps.Cfg == nil || h.deps.Cfg.Cluster.Name != "minimal" {
 		t.Fatalf("deps root=%q cfg=%+v, want the workspace holding okdctl.yaml and its config", h.deps.Root, h.deps.Cfg)
 	}
-	if h.deps.Reporter == nil || h.deps.Probe == nil || h.deps.Ex == nil {
-		t.Fatalf("deps missing the reporter, probe or executor: %+v", h.deps)
+	if h.deps.Reporter == nil || h.deps.Probe == nil {
+		t.Fatalf("deps missing the reporter or probe: %+v", h.deps)
 	}
 }
 

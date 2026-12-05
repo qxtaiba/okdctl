@@ -16,15 +16,14 @@ import (
 )
 
 // Deps is what the modes need from the cli: the workspace root and its
-// config, the Proxmox driver and host probe, the caller's executor and the
-// step reporter every progress line reaches. The installer and oc children
-// run on an executor the engine builds with bin/ first on PATH, not on Ex.
+// config, the Proxmox driver and host probe and the step reporter every
+// progress line reaches. The installer and oc children run on an executor
+// the engine builds with bin/ first on PATH.
 type Deps struct {
 	Root     string
 	Cfg      *config.Config
 	Driver   proxmox.Driver
 	Probe    proxmox.Probe
-	Ex       *executor.Executor
 	Reporter steps.Reporter
 	Now      func() time.Time
 	// Supervise stands in for agent.Supervise when nil; tests stub it.
@@ -32,11 +31,13 @@ type Deps struct {
 }
 
 // Observation is what Observe found: the cluster record, the VMs carrying its
-// infra-ID tag and whether the installed cluster's API answers.
+// infra-ID tag, whether the installed cluster's API answers and whether the
+// install media is gone from the VMs, the ISO storage and the workspace.
 type Observation struct {
-	Record    *model.Record
-	VMs       []proxmox.VMSummary
-	ClusterUp bool
+	Record        *model.Record
+	VMs           []proxmox.VMSummary
+	ClusterUp     bool
+	MediaDetached bool
 }
 
 // Plan previews an Up run: the node inventory, the preflight findings and

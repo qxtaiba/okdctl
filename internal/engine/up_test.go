@@ -15,7 +15,6 @@ import (
 	"github.com/qxtaiba/okdctl/internal/agent"
 	"github.com/qxtaiba/okdctl/internal/config"
 	"github.com/qxtaiba/okdctl/internal/errtypes"
-	"github.com/qxtaiba/okdctl/internal/executor"
 	"github.com/qxtaiba/okdctl/internal/model"
 	"github.com/qxtaiba/okdctl/internal/proxmox"
 	"github.com/qxtaiba/okdctl/internal/proxmox/proxmoxtest"
@@ -197,9 +196,7 @@ func (h *harness) ocFile(t *testing.T, name string) string {
 func (h *harness) deps() *Deps {
 	h.rep = &recorder{progress: map[string][]string{}}
 	return &Deps{
-		Root: h.root, Cfg: h.cfg, Driver: h.fake, Probe: h.probe,
-		Ex:       executor.New(),
-		Reporter: h.rep,
+		Root: h.root, Cfg: h.cfg, Driver: h.fake, Probe: h.probe, Reporter: h.rep,
 		Supervise: func(_ context.Context, d *agent.SuperviseDeps, phase agent.Phase) error {
 			h.mu.Lock()
 			defer h.mu.Unlock()
@@ -222,6 +219,64 @@ func (h *harness) record(t *testing.T) *model.Record {
 		t.Fatal(err)
 	}
 	return rec
+}
+
+// installed lays down the state a run killed right after install-complete
+// leaves: record, local ISO, auth, the volume on pve, three running VMs with
+// the ISO in their CD-ROM and a cluster that answers.
+func (h *harness) installed(t *testing.T) string {
+	t.Helper()
+	infraID := model.NewInfraID("minimal")
+	inv, err := model.Build(h.cfg, infraID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, err := agent.LoadInputs(h.cfg, &inv, h.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := &model.Record{
+		InfraID: infraID, Cluster: "minimal", Domain: "k8s.local", Created: time.Now(),
+		Release: h.cfg.Distribution.Version, InputsHash: in.Hash(),
+	}
+	if err := model.SaveRecord(workspace.RecordPath(h.root), rec); err != nil {
+		t.Fatal(err)
+	}
+	const iso = "fake iso"
+	write(t, workspace.ISOPath(h.root), iso)
+	write(t, workspace.KubeconfigPath(h.root), "kubeconfig")
+	write(t, workspace.KubeadminPasswordPath(h.root), "password")
+	volID := "local:iso/" + agent.ISOName(infraID)
+	h.fake.ISOs["pve/local"] = []proxmox.Volume{{VolID: volID, Size: int64(len(iso))}}
+	for i := range inv.Nodes {
+		n := &inv.Nodes[i]
+		if _, err := h.fake.CreateVM(context.Background(), n.Host, vmSpec(n, &h.cfg.Provider.Proxmox, infraID, volID)); err != nil {
+			t.Fatal(err)
+		}
+		h.fake.VMs[n.VMID].Status = "running"
+	}
+	h.fake.Calls = nil
+	h.fixture(t, "clusterversion", cvAvail)
+	h.fixture(t, "configmap", `{"data":{"status":"complete"}}`)
+	return infraID
+}
+
+func (h *harness) calls(prefix string) []int {
+	var at []int
+	for i, c := range h.fake.Calls {
+		if strings.HasPrefix(c, prefix) {
+			at = append(at, i)
+		}
+	}
+	return at
+}
+
+// deletedBetweenUploads reports exactly two uploads of the infra-ID's ISO
+// with a delete of its volume between them.
+func (h *harness) deletedBetweenUploads(infraID string) bool {
+	iso := agent.ISOName(infraID)
+	uploads, deletes := h.calls("UploadISO pve/local "+iso), h.calls("DeleteVolume pve/local local:iso/"+iso)
+	return len(uploads) == 2 && len(deletes) >= 1 && uploads[0] < deletes[0] && deletes[0] < uploads[1]
 }
 
 func exists(path string) bool {
@@ -344,6 +399,9 @@ func TestUp_FrozenInputs(t *testing.T) {
 	if res := h.rep.result("build-iso"); res == nil || res.Skipped {
 		t.Errorf("build-iso = %+v; want it rebuilt", res)
 	}
+	if !h.deletedBetweenUploads(before.InfraID) {
+		t.Errorf("calls = %q; want the stale volume deleted between the two uploads", h.fake.Calls)
+	}
 	if len(h.fake.VMs) != 3 {
 		t.Fatalf("VMs = %d; want 3", len(h.fake.VMs))
 	}
@@ -353,6 +411,52 @@ func TestUp_FrozenInputs(t *testing.T) {
 	var cfgErr *errtypes.ConfigError
 	if !errors.As(err, &cfgErr) || !strings.Contains(err.Error(), "revert the change or run okdctl destroy") {
 		t.Fatalf("third Up = %v; want the frozen-inputs refusal", err)
+	}
+}
+
+func TestUp_UploadReplacesAWrongSizedVolume(t *testing.T) {
+	h := newHarness(t)
+	h.fake.Fail["CreateVM"] = errors.New("quota")
+	if _, err := Up(context.Background(), h.deps()); err == nil {
+		t.Fatal("first Up succeeded; want the create failure")
+	}
+	h.fake.ISOs["pve/local"][0].Size = 1
+	delete(h.fake.Fail, "CreateVM")
+
+	if _, err := Up(context.Background(), h.deps()); err != nil {
+		t.Fatalf("second Up: %v", err)
+	}
+	if res := h.rep.result("upload-iso"); res == nil || res.Skipped {
+		t.Errorf("upload-iso = %+v; want it re-run", res)
+	}
+	if !h.deletedBetweenUploads(h.record(t).InfraID) {
+		t.Errorf("calls = %q; want the wrong-sized volume deleted before the second upload", h.fake.Calls)
+	}
+}
+
+func TestUp_ResumesAfterInstallComplete(t *testing.T) {
+	h := newHarness(t)
+	infraID := h.installed(t)
+	if _, err := Up(context.Background(), h.deps()); err != nil {
+		t.Fatalf("Up: %v", err)
+	}
+	wantRan := []string{"preflight", "ensure-tools", "post-install", "detach-media", "handoff", "hand-over"}
+	if !slices.Equal(h.rep.started, wantRan) {
+		t.Errorf("started = %q; want %q", h.rep.started, wantRan)
+	}
+	for _, vm := range h.fake.VMs {
+		if vm.CDROM != "" {
+			t.Errorf("vm %d still carries %s", vm.Ref.VMID, vm.CDROM)
+		}
+	}
+	if len(h.fake.ISOs["pve/local"]) != 0 || exists(workspace.ISOPath(h.root)) {
+		t.Error("iso still present after detach-media")
+	}
+
+	_, err := Up(context.Background(), h.deps())
+	var cfgErr *errtypes.ConfigError
+	if !errors.As(err, &cfgErr) || cfgErr.Msg != "cluster minimal ("+infraID+") is already installed; use okdctl apply" {
+		t.Fatalf("Up after detach = %v; want the installed refusal", err)
 	}
 }
 

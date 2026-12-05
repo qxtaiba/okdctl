@@ -1,11 +1,8 @@
 package engine
 
 import (
-	"cmp"
 	"context"
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -42,7 +39,7 @@ type upState struct {
 
 // Up installs the cluster okdctl.yaml describes, resuming an interrupted run
 // through each step's AlreadyDone; it refuses a workspace recorded for another
-// cluster or one whose cluster already answers.
+// cluster or one whose cluster answers with its install media already gone.
 func Up(ctx context.Context, d *Deps) (*Result, error) {
 	st, err := newUpState(ctx, d)
 	if err != nil {
@@ -74,6 +71,8 @@ func UpPlan(ctx context.Context, d *Deps) (Plan, error) {
 	return Plan{Inventory: st.inv, Findings: findings, Steps: ids}, nil
 }
 
+// newUpState is the gate: a cluster that answers while its media is still
+// attached resumes through post-install, detach-media and handoff.
 func newUpState(ctx context.Context, d *Deps) (*upState, error) {
 	obs, err := Observe(ctx, d)
 	if err != nil {
@@ -86,7 +85,7 @@ func newUpState(ctx context.Context, d *Deps) (*upState, error) {
 		}
 		infraID = obs.Record.InfraID
 	}
-	if obs.ClusterUp {
+	if obs.ClusterUp && obs.MediaDetached {
 		return nil, &errtypes.ConfigError{Msg: fmt.Sprintf("cluster %s (%s) is already installed; use okdctl apply", name, infraID)}
 	}
 	inv, err := model.Build(d.Cfg, infraID)
@@ -129,29 +128,9 @@ func (st *upState) tag() string {
 	return ""
 }
 
-func (st *upState) isoStorage() string { return cmp.Or(st.px.ISOStorage, st.px.Storage) }
-
-func (st *upState) isoVolID() string {
-	return st.isoStorage() + ":iso/" + agent.ISOName(st.inv.InfraID)
-}
+func (st *upState) media() *media { return newMedia(st.d, &st.inv) }
 
 func (st *upState) isoExists() bool { return present(workspace.ISOPath(st.root)) }
-
-func present(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
-}
-
-// await settles a driver task, prefixing either failure with what it did.
-func (st *upState) await(ctx context.Context, what string, task proxmox.Task, err error) error {
-	if err == nil {
-		err = st.d.Driver.WaitTask(ctx, task)
-	}
-	if err != nil {
-		return fmt.Errorf("%s: %w", what, err)
-	}
-	return nil
-}
 
 func (st *upState) taggedVMs(ctx context.Context) ([]proxmox.VMSummary, error) {
 	vms, err := st.d.Driver.ListVMs(ctx)
@@ -163,12 +142,8 @@ func (st *upState) taggedVMs(ctx context.Context) ([]proxmox.VMSummary, error) {
 
 func (st *upState) findings(ctx context.Context) ([]proxmox.Finding, error) {
 	var isoBytes int64
-	if st.isoExists() {
-		info, err := agent.StatISO(ctx, st.root)
-		if err != nil {
-			return nil, err
-		}
-		isoBytes = info.Size
+	if fi, err := os.Stat(workspace.ISOPath(st.root)); err == nil {
+		isoBytes = fi.Size()
 	}
 	in := proxmox.PreflightInputFor(&st.inv, st.cfg, st.tag(), isoBytes)
 	return proxmox.Preflight(ctx, st.d.Driver, st.d.Probe, in)
@@ -208,6 +183,9 @@ func (st *upState) writeRecord(_ context.Context, progress steps.Progress) error
 	if err := os.MkdirAll(workspace.ClusterDir(st.root), 0o700); err != nil {
 		return fmt.Errorf("create cluster dir: %w", err)
 	}
+	if err := handoff.EnsureLayout(st.root); err != nil {
+		return err
+	}
 	names := make([]string, len(inv.Nodes))
 	for i := range inv.Nodes {
 		names[i] = inv.Nodes[i].Name
@@ -217,9 +195,6 @@ func (st *upState) writeRecord(_ context.Context, progress steps.Progress) error
 		Release: st.cfg.Distribution.Version, InputsHash: inputs.Hash(), Nodes: names,
 	}
 	if err := model.SaveRecord(workspace.RecordPath(st.root), rec); err != nil {
-		return err
-	}
-	if err := handoff.EnsureLayout(st.root); err != nil {
 		return err
 	}
 	st.record, st.inv, st.inputs = rec, inv, inputs
@@ -271,7 +246,8 @@ func (st *upState) renderInputs(ctx context.Context, progress steps.Progress) er
 }
 
 // rebake refuses a baked-input change once a VM of the cluster exists and
-// otherwise clears what the stale ISO produced so build-iso runs again.
+// otherwise clears what the stale ISO produced, locally and on Proxmox, so
+// build-iso and upload-iso run again.
 func (st *upState) rebake(ctx context.Context, hash string, progress steps.Progress) error {
 	vms, err := st.taggedVMs(ctx)
 	if err != nil {
@@ -281,6 +257,9 @@ func (st *upState) rebake(ctx context.Context, hash string, progress steps.Progr
 		return &errtypes.ConfigError{Msg: "baked inputs changed after the cluster booted; revert the change or run okdctl destroy"}
 	}
 	progress("baked inputs changed before any vm existed; rebuilding the iso")
+	if err := st.media().deleteVolumes(ctx, progress); err != nil {
+		return err
+	}
 	stale := []string{
 		workspace.ISOPath(st.root), workspace.StateFilePath(st.root), workspace.AuthDir(st.root),
 		filepath.Join(workspace.ClusterDir(st.root), "rendezvousIP"),
@@ -301,84 +280,10 @@ func (st *upState) buildISO(ctx context.Context, progress steps.Progress) error 
 	return err
 }
 
-// isoHosts lists the placement hosts the ISO must reach: each distinct one,
-// or the first alone when the ISO storage is shared.
-func (st *upState) isoHosts(ctx context.Context) ([]string, error) {
-	var hosts []string
-	for i := range st.inv.Nodes {
-		if h := st.inv.Nodes[i].Host; !slices.Contains(hosts, h) {
-			hosts = append(hosts, h)
-		}
-	}
-	storages, err := st.d.Driver.Storages(ctx, hosts[0])
-	if err != nil {
-		return nil, fmt.Errorf("list storages on %s: %w", hosts[0], err)
-	}
-	i := slices.IndexFunc(storages, func(s proxmox.StorageInfo) bool { return s.Name == st.isoStorage() })
-	if i >= 0 && storages[i].Shared {
-		hosts = hosts[:1]
-	}
-	return hosts, nil
-}
-
-// isoListedOn reports whether host's ISO storage holds the volume, at the
-// local ISO's size when size is positive.
-func (st *upState) isoListedOn(ctx context.Context, host string, size int64) (bool, error) {
-	vols, err := st.d.Driver.ListISOs(ctx, host, st.isoStorage())
-	if err != nil {
-		return false, fmt.Errorf("list isos on %s: %w", host, err)
-	}
-	return slices.ContainsFunc(vols, func(v proxmox.Volume) bool {
-		return v.VolID == st.isoVolID() && (size <= 0 || v.Size == size)
-	}), nil
-}
-
-// isoMissingOn returns the hosts whose ISO storage lacks the local ISO.
-func (st *upState) isoMissingOn(ctx context.Context) ([]string, error) {
-	hosts, err := st.isoHosts(ctx)
-	if err != nil {
-		return nil, err
-	}
-	fi, err := os.Stat(workspace.ISOPath(st.root))
-	if err != nil {
-		return nil, fmt.Errorf("stat iso: %w", err)
-	}
-	var missing []string
-	for _, h := range hosts {
-		listed, err := st.isoListedOn(ctx, h, fi.Size())
-		if err != nil {
-			return nil, err
-		}
-		if !listed {
-			missing = append(missing, h)
-		}
-	}
-	return missing, nil
-}
-
-func (st *upState) isoUploaded(ctx context.Context) (bool, error) {
-	missing, err := st.isoMissingOn(ctx)
-	return err == nil && len(missing) == 0, err
-}
+func (st *upState) isoUploaded(ctx context.Context) (bool, error) { return st.media().uploaded(ctx) }
 
 func (st *upState) uploadISO(ctx context.Context, progress steps.Progress) error {
-	missing, err := st.isoMissingOn(ctx)
-	if err != nil {
-		return err
-	}
-	info, err := agent.StatISO(ctx, st.root)
-	if err != nil {
-		return err
-	}
-	name := agent.ISOName(st.inv.InfraID)
-	for _, h := range missing {
-		progress(fmt.Sprintf("upload %s to %s/%s", name, h, st.isoStorage()))
-		task, err := st.d.Driver.UploadISO(ctx, h, st.isoStorage(), info.Path, name, info.SHA256)
-		if err := st.await(ctx, "upload iso to "+h, task, err); err != nil {
-			return err
-		}
-	}
-	return nil
+	return st.media().upload(ctx, progress)
 }
 
 func (st *upState) vmsCreated(ctx context.Context) (bool, error) {
@@ -399,11 +304,12 @@ func byVMID(vmid int) func(proxmox.VMSummary) bool {
 }
 
 func (st *upState) createVMs(ctx context.Context, progress steps.Progress) error {
+	volID := st.media().volID
 	for i := range st.inv.Nodes {
 		n := &st.inv.Nodes[i]
 		progress(fmt.Sprintf("create %s (vmid %d) on %s", n.Name, n.VMID, n.Host))
-		task, err := st.d.Driver.CreateVM(ctx, n.Host, vmSpec(n, st.px, st.inv.InfraID, st.isoVolID()))
-		if err := st.await(ctx, "create "+n.Name, task, err); err != nil {
+		task, err := st.d.Driver.CreateVM(ctx, n.Host, vmSpec(n, st.px, st.inv.InfraID, volID))
+		if err := await(ctx, st.d.Driver, "create "+n.Name, task, err); err != nil {
 			return err
 		}
 	}
@@ -440,7 +346,7 @@ func (st *upState) startVMs(ctx context.Context, progress steps.Progress) error 
 		}
 		progress("start " + n.Name)
 		task, err := st.d.Driver.Start(ctx, vms[j].VMRef)
-		if err := st.await(ctx, "start "+n.Name, task, err); err != nil {
+		if err := await(ctx, st.d.Driver, "start "+n.Name, task, err); err != nil {
 			return err
 		}
 	}
@@ -487,24 +393,7 @@ func (st *upState) superviseInstall(ctx context.Context, progress steps.Progress
 	if err := st.supervise(ctx, progress, agent.PhaseInstall, st.approveCSRs); err != nil {
 		return err
 	}
-	return lockDown(st.root)
-}
-
-// lockDown is replaced by agent.LockDown once feat/bring-up rebases onto it.
-var lockDown = func(root string) error {
-	return filepath.WalkDir(workspace.ClusterDir(root), func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		mode := fs.FileMode(0o600)
-		if d.IsDir() {
-			mode = 0o700
-		}
-		if err := os.Chmod(path, mode); err != nil {
-			return fmt.Errorf("lock down %s: %w", path, err)
-		}
-		return nil
-	})
+	return agent.LockDown(st.root)
 }
 
 func (st *upState) resetNode(ctx context.Context, name string) error {
@@ -513,7 +402,7 @@ func (st *upState) resetNode(ctx context.Context, name string) error {
 		return fmt.Errorf("reset %s: not in the inventory", name)
 	}
 	task, err := st.d.Driver.Reset(ctx, proxmox.VMRef{Node: n.Host, VMID: n.VMID})
-	return st.await(ctx, "reset "+name, task, err)
+	return await(ctx, st.d.Driver, "reset "+name, task, err)
 }
 
 // approveCSRs approves the kubelet CSRs of inventory nodes only once the
@@ -537,33 +426,11 @@ func (st *upState) approveCSRs(ctx context.Context) error {
 }
 
 func (st *upState) mediaDetached(ctx context.Context) (bool, error) {
-	if st.isoExists() {
-		return false, nil
-	}
 	vms, err := st.taggedVMs(ctx)
 	if err != nil {
 		return false, err
 	}
-	for i := range vms {
-		cfg, err := st.d.Driver.VMConfig(ctx, vms[i].VMRef)
-		if err != nil {
-			return false, fmt.Errorf("read config of %s: %w", vms[i].Name, err)
-		}
-		if cfg.CDROM != "" {
-			return false, nil
-		}
-	}
-	hosts, err := st.isoHosts(ctx)
-	if err != nil {
-		return false, err
-	}
-	for _, h := range hosts {
-		listed, err := st.isoListedOn(ctx, h, 0)
-		if err != nil || listed {
-			return false, err
-		}
-	}
-	return true, nil
+	return st.media().detached(ctx, vms)
 }
 
 func (st *upState) detachMedia(ctx context.Context, progress steps.Progress) error {
@@ -571,43 +438,7 @@ func (st *upState) detachMedia(ctx context.Context, progress steps.Progress) err
 	if err != nil {
 		return err
 	}
-	for i := range vms {
-		vm := &vms[i]
-		cfg, err := st.d.Driver.VMConfig(ctx, vm.VMRef)
-		if err != nil {
-			return fmt.Errorf("read config of %s: %w", vm.Name, err)
-		}
-		if cfg.CDROM == "" {
-			continue
-		}
-		progress("detach iso from " + vm.Name)
-		task, err := st.d.Driver.DetachISO(ctx, vm.VMRef)
-		if err := st.await(ctx, "detach iso from "+vm.Name, task, err); err != nil {
-			return err
-		}
-	}
-	hosts, err := st.isoHosts(ctx)
-	if err != nil {
-		return err
-	}
-	for _, h := range hosts {
-		listed, err := st.isoListedOn(ctx, h, 0)
-		if err != nil {
-			return err
-		}
-		if !listed {
-			continue
-		}
-		progress(fmt.Sprintf("delete %s on %s", st.isoVolID(), h))
-		task, err := st.d.Driver.DeleteVolume(ctx, h, st.isoStorage(), st.isoVolID())
-		if err := st.await(ctx, "delete iso on "+h, task, err); err != nil {
-			return err
-		}
-	}
-	if err := os.Remove(workspace.ISOPath(st.root)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("remove iso: %w", err)
-	}
-	return nil
+	return st.media().detach(ctx, vms, progress)
 }
 
 func (st *upState) handoff(ctx context.Context, progress steps.Progress) error {
