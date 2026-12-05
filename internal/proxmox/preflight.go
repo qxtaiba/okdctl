@@ -2,22 +2,24 @@ package proxmox
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"maps"
 	"net/netip"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/sync/errgroup"
-
-	"github.com/qxtaiba/okdctl/internal/executor"
 )
 
 // PreflightInput is the planned cluster footprint Preflight checks the
-// Proxmox cluster against; NodeAddresses maps each node address to the VMID
-// that will hold it, so a running VM of the Tag'd cluster may answer on its own.
+// Proxmox cluster and the operator's host against; NodeAddresses maps each
+// node address to the VMID that will hold it, so a running VM of the Tag'd
+// cluster may answer on its own, and VIPs is the API VIP then the ingress VIP.
 type PreflightInput struct {
 	Nodes           []string
 	Storage         string
@@ -32,6 +34,9 @@ type PreflightInput struct {
 	VIPs            []netip.Addr
 	MemoryMiBByNode map[string]int
 	ISOBytes        int64
+	ClusterFQDN     string
+	Resolvers       []netip.Addr
+	NTP             []string
 }
 
 // Finding is one preflight result; Severity is "fail" or "warn".
@@ -41,12 +46,6 @@ type Finding struct {
 	Message  string
 }
 
-// Pinger reports whether an address answers on the network; an error means
-// the probe was inconclusive (no ping binary, no route), not unanswered.
-type Pinger interface {
-	Alive(ctx context.Context, addr netip.Addr) (bool, error)
-}
-
 // SeverityFail and SeverityWarn are the two Finding.Severity values.
 const (
 	SeverityFail = "fail"
@@ -54,6 +53,10 @@ const (
 
 	memoryReserveMiB = 8192
 	pingConcurrency  = 8
+	defaultNTPSource = "pool.ntp.org"
+	clockFailSkew    = 60 * time.Second
+	clockWarnSkew    = 5 * time.Second
+	clockMessage     = "local clock is %s off ntp source %s; the iso certificates are signed with it"
 )
 
 var (
@@ -68,7 +71,9 @@ var (
 		"memory": SeverityWarn, "iso-space": SeverityFail, "vmid-collision": SeverityFail,
 		"mac-collision": SeverityFail, "address-in-use": SeverityFail,
 		"storage-content": SeverityFail, "bridge": SeverityFail,
+		"dns": SeverityFail, "ntp": SeverityWarn, "clock": SeverityFail,
 	}
+	errNoAddress = errors.New("no address")
 )
 
 type findings []Finding
@@ -101,12 +106,13 @@ type preflightState struct {
 	perNode map[string]nodeInventory
 }
 
-// Preflight runs every check against the cluster and returns the findings
-// in check order; it errors only when an inventory call every check needs
-// fails or ctx ends, so cancellation never reads as a finding.
+// Preflight runs every check against the cluster and, with a non-nil probe,
+// the host, returning the findings in check order; it errors only when an
+// inventory call every check needs fails or ctx ends, so cancellation never
+// reads as a finding.
 //
 //nolint:gocritic // hugeParam: the brief fixes the by-value signature
-func Preflight(ctx context.Context, d Driver, ping Pinger, in PreflightInput) ([]Finding, error) {
+func Preflight(ctx context.Context, d Driver, probe Probe, in PreflightInput) ([]Finding, error) {
 	st := &preflightState{in: in, nodes: map[string]NodeInfo{}, perNode: map[string]nodeInventory{}}
 	if err := st.gather(ctx, d); err != nil {
 		return nil, err
@@ -119,9 +125,13 @@ func Preflight(ctx context.Context, d Driver, ping Pinger, in PreflightInput) ([
 	st.checkISOSpace(&out)
 	st.checkVMIDCollision(&out)
 	st.checkMACCollision(ctx, d, &out)
-	st.checkAddresses(ctx, ping, &out)
 	st.checkStorageContent(&out)
 	st.checkBridge(&out)
+	if probe != nil {
+		st.checkAddresses(ctx, probe, &out)
+		st.checkDNS(ctx, probe, &out)
+		st.checkTime(ctx, probe, &out)
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -400,17 +410,14 @@ func (st *preflightState) checkMACCollision(ctx context.Context, d Driver, out *
 	}
 }
 
-func (st *preflightState) checkAddresses(ctx context.Context, ping Pinger, out *findings) {
-	if ping == nil {
-		return
-	}
+func (st *preflightState) checkAddresses(ctx context.Context, probe Probe, out *findings) {
 	addrs := st.unownedAddresses()
 	alive := make([]bool, len(addrs))
 	errs := make([]error, len(addrs))
 	var g errgroup.Group
 	g.SetLimit(pingConcurrency)
 	for i, a := range addrs {
-		g.Go(func() error { alive[i], errs[i] = ping.Alive(ctx, a); return nil })
+		g.Go(func() error { alive[i], errs[i] = probe.Alive(ctx, a); return nil })
 	}
 	_ = g.Wait() // Alive's error is a finding, not a failure, so nothing to collect
 	inconclusive := map[string][]string{}
@@ -499,43 +506,70 @@ func (st *preflightState) checkBridge(out *findings) {
 	}
 }
 
-type execPinger struct {
-	ex  *executor.Executor
-	bin string
-}
-
-// ExecPinger returns a Pinger that runs `ping -c 1 -W <wait> <addr>` through
-// ex; only the platform's no-reply exit reads as not alive, anything else
-// (missing binary, no route, another exit) is inconclusive.
-func ExecPinger(ex *executor.Executor) Pinger {
-	return execPinger{ex: ex, bin: "ping"}
-}
-
-func (p execPinger) Alive(ctx context.Context, addr netip.Addr) (bool, error) {
-	wait, noReply := pingFlavour(runtime.GOOS)
-	res, err := p.ex.Run(ctx, p.bin, "-c", "1", "-W", wait, addr.String())
-	stderr := strings.TrimSpace(res.Stderr)
-	switch {
-	case err != nil:
-		return false, fmt.Errorf("ping: %w", err)
-	case res.ExitCode == 0:
-		return true, nil
-	case res.ExitCode == noReply && !routeError(stderr):
-		return false, nil
+// checkDNS asks every resolver for the API and ingress names; a random apps
+// label proves *.apps is a wildcard rather than one stale host record.
+func (st *preflightState) checkDNS(ctx context.Context, probe Probe, out *findings) {
+	fqdn := st.in.ClusterFQDN
+	if fqdn == "" || len(st.in.VIPs) < 2 {
+		return
 	}
-	return false, fmt.Errorf("ping exit %d: %s", res.ExitCode, stderr)
-}
-
-// routeError spots the sendto failures ping reports under the no-reply exit.
-func routeError(stderr string) bool {
-	return strings.Contains(stderr, "No route to host") || strings.Contains(stderr, "unreachable")
-}
-
-// pingFlavour returns the -W value and the no-reply exit code: macOS ping
-// takes milliseconds and exits 2, iputils takes seconds and exits 1.
-func pingFlavour(goos string) (wait string, noReply int) {
-	if goos == "darwin" {
-		return "1000", 2
+	var label [4]byte
+	rand.Read(label[:])
+	wants := []struct {
+		name string
+		vip  netip.Addr
+	}{
+		{"api." + fqdn, st.in.VIPs[0]},
+		{"api-int." + fqdn, st.in.VIPs[0]},
+		{hex.EncodeToString(label[:]) + ".apps." + fqdn, st.in.VIPs[1]},
 	}
-	return "1", 1
+	for _, r := range st.in.Resolvers {
+		for _, w := range wants {
+			got, err := probe.Resolve(ctx, r, w.name)
+			if err == nil && len(got) == 0 {
+				err = errNoAddress
+			}
+			switch {
+			case err != nil:
+				out.add("dns", "resolver %s: %s does not resolve: %v", r, w.name, err)
+			case len(got) != 1 || got[0] != w.vip:
+				out.add("dns", "resolver %s: %s resolves to %s; want %s", r, w.name, joinAddrs(got), w.vip)
+			}
+		}
+	}
+}
+
+func joinAddrs(addrs []netip.Addr) string {
+	s := make([]string, len(addrs))
+	for i, a := range addrs {
+		s[i] = a.String()
+	}
+	return strings.Join(s, ", ")
+}
+
+// checkTime reports every unreachable source and judges the local clock
+// against the first one that answers.
+func (st *preflightState) checkTime(ctx context.Context, probe Probe, out *findings) {
+	sources := st.in.NTP
+	if len(sources) == 0 {
+		sources = []string{defaultNTPSource}
+	}
+	measured := false
+	for _, s := range sources {
+		off, err := probe.NTPOffset(ctx, s)
+		if err != nil {
+			out.add("ntp", "ntp source %s unreachable: %v", s, err)
+			continue
+		}
+		if measured {
+			continue
+		}
+		measured = true
+		switch skew := off.Abs(); {
+		case skew > clockFailSkew:
+			out.add("clock", clockMessage, off.Round(time.Millisecond), s)
+		case skew > clockWarnSkew:
+			out.warn("clock", clockMessage, off.Round(time.Millisecond), s)
+		}
+	}
 }

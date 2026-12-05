@@ -58,6 +58,8 @@ func TestPreflightInput(t *testing.T) {
 			NodeAddresses:   map[netip.Addr]int{addr("192.168.1.150"): 6010, addr("192.168.1.151"): 6011, addr("192.168.1.152"): 6012},
 			VIPs:            []netip.Addr{addr("192.168.1.158"), addr("192.168.1.159")},
 			MemoryMiBByNode: map[string]int{"pve": 3 * 16384},
+			ClusterFQDN:     "minimal.k8s.local",
+			Resolvers:       []netip.Addr{addr("192.168.1.1")},
 		}
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("preflightInput() = %+v\nwant %+v", got, want)

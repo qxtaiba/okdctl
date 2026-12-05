@@ -24,5 +24,5 @@ func preflightInput(cfg *config.Config, configPath string) (proxmox.PreflightInp
 	if recorded {
 		tag = infraID
 	}
-	return proxmox.PreflightInputFor(&inv, &cfg.Provider.Proxmox, tag, 0), nil
+	return proxmox.PreflightInputFor(&inv, cfg, tag, 0), nil
 }
