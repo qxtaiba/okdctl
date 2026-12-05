@@ -107,11 +107,14 @@ func pingFlavour(goos string) (wait string, noReply int) {
 	return "1", 1
 }
 
-// Resolve asks resolver alone for the A records of name, bypassing the
-// host's own resolver configuration.
+// Resolve asks resolver alone for the A records of exactly name, bypassing
+// the host's own resolver configuration.
 func (p netProbe) Resolve(ctx context.Context, resolver netip.Addr, name string) ([]netip.Addr, error) {
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
+	// Only a rooted name escapes the host's search list, which the Go
+	// resolver appends to a miss whatever its ndots.
+	name = strings.TrimSuffix(name, ".") + "."
 	target := net.JoinHostPort(resolver.String(), p.dnsPort)
 	r := net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
 		return (&net.Dialer{Timeout: probeTimeout}).DialContext(ctx, network, target)

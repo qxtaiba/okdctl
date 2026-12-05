@@ -9,7 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -97,9 +99,22 @@ func TestNetProbe_NeighbourEntry(t *testing.T) {
 	}
 }
 
-func dnsServer(t *testing.T, answer netip.Addr, rcode byte) netip.AddrPort {
+type dnsFake struct {
+	addr  netip.AddrPort
+	mu    sync.Mutex
+	asked []string
+}
+
+func (f *dnsFake) questions() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.asked)
+}
+
+func dnsServer(t *testing.T, answer netip.Addr, rcode byte) *dnsFake {
 	t.Helper()
 	conn := udpListener(t)
+	f := &dnsFake{addr: conn.LocalAddr().(*net.UDPAddr).AddrPort()}
 	go func() {
 		buf := make([]byte, 512)
 		for {
@@ -108,11 +123,17 @@ func dnsServer(t *testing.T, answer netip.Addr, rcode byte) netip.AddrPort {
 				return
 			}
 			q := buf[:n]
+			var qname strings.Builder
 			end := 12
 			for end < len(q) && q[end] != 0 {
+				qname.Write(q[end+1 : end+1+int(q[end])])
+				qname.WriteByte('.')
 				end += int(q[end]) + 1
 			}
 			end += 5 // the root label plus QTYPE and QCLASS
+			f.mu.Lock()
+			f.asked = append(f.asked, qname.String())
+			f.mu.Unlock()
 			resp := make([]byte, 0, end+16)
 			resp = append(resp, q[0], q[1], 0x81, 0x80|rcode, 0, 1, 0, 0, 0, 0, 0, 0)
 			resp = append(resp, q[12:end]...)
@@ -124,24 +145,32 @@ func dnsServer(t *testing.T, answer netip.Addr, rcode byte) netip.AddrPort {
 			_, _ = conn.WriteTo(resp, from)
 		}
 	}()
-	return conn.LocalAddr().(*net.UDPAddr).AddrPort()
+	return f
 }
 
 func TestNetProbe_Resolve(t *testing.T) {
 	vip := netip.MustParseAddr("192.168.1.158")
+	const name = "api.lab.k8s.local"
+	rooted := []string{name + "."}
 	t.Run("one a record", func(t *testing.T) {
 		srv := dnsServer(t, vip, 0)
-		p := netProbe{dnsPort: fmt.Sprint(srv.Port())}
-		got, err := p.Resolve(context.Background(), srv.Addr(), "api.lab.k8s.local")
+		p := netProbe{dnsPort: fmt.Sprint(srv.addr.Port())}
+		got, err := p.Resolve(context.Background(), srv.addr.Addr(), name)
 		if err != nil || len(got) != 1 || got[0] != vip {
 			t.Fatalf("Resolve = %v, %v; want [%s]", got, err, vip)
 		}
+		if asked := srv.questions(); !slices.Equal(asked, rooted) {
+			t.Fatalf("resolver was asked %q, want exactly %q", asked, rooted)
+		}
 	})
-	t.Run("nxdomain", func(t *testing.T) {
+	t.Run("nxdomain is not retried through the search list", func(t *testing.T) {
 		srv := dnsServer(t, vip, 3)
-		p := netProbe{dnsPort: fmt.Sprint(srv.Port())}
-		if got, err := p.Resolve(context.Background(), srv.Addr(), "api.lab.k8s.local"); err == nil {
+		p := netProbe{dnsPort: fmt.Sprint(srv.addr.Port())}
+		if got, err := p.Resolve(context.Background(), srv.addr.Addr(), name); err == nil {
 			t.Fatalf("Resolve = %v, want an error", got)
+		}
+		if asked := srv.questions(); !slices.Equal(asked, rooted) {
+			t.Fatalf("resolver was asked %q, want exactly %q", asked, rooted)
 		}
 	})
 	t.Run("silent resolver", func(t *testing.T) {
