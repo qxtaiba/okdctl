@@ -99,7 +99,6 @@ var ProxmoxStepDefinition = wizard.StepDefinition{
 				return []tui.FactRow{
 					{Key: labelVLAN, Value: vlan},
 					{Key: labelCPUType, Value: values[config.FieldProxmoxCPUType]},
-					{Key: "ha", Value: values[fieldHA]},
 					{Key: labelVMIDBase, Value: values[config.FieldProxmoxVMIDBase]},
 				}
 			},
@@ -132,16 +131,6 @@ var ProxmoxStepDefinition = wizard.StepDefinition{
 					Help:        "proxmox resource pool the vms join — blank for none",
 					ConfigSet:   proxmoxSet(func(p *config.ProxmoxConfig, v string) { p.Pool = v }),
 					ConfigGet:   proxmoxGet(func(p *config.ProxmoxConfig) string { return p.Pool }),
-				},
-				{
-					Key:       fieldHA,
-					Label:     "ha",
-					Default:   valNo,
-					Help:      "register the vms with ha-manager so a failed node's vms restart elsewhere",
-					Type:      wizard.FieldTypeSelect,
-					Options:   []string{valNo, valYes},
-					ConfigSet: wizard.SetBool(func(c *config.Config, v bool) { c.Provider.Proxmox.HA = v }),
-					ConfigGet: getBool(func(c *config.Config) bool { return c.Provider.Proxmox.HA }),
 				},
 				{
 					Key:       config.FieldProxmoxVMIDBase,

@@ -297,7 +297,6 @@ func (s *ReviewStep) renderProxmox(st *wizard.SectionStyles) string {
 		{Label: labelVLAN, Value: strconv.Itoa(p.VLAN), Skip: p.VLAN == 0},
 		{Label: labelCPUType, Value: p.CPUType},
 		{Label: "pool", Value: tui.SanitizeTerminalEscapes(p.Pool), Skip: p.Pool == ""},
-		{Label: "ha", Value: valYes, Skip: !p.HA},
 		{Label: labelVMIDBase, Value: strconv.Itoa(p.VMIDBase)},
 	})
 }
