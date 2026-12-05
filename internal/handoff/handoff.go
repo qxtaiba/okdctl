@@ -33,7 +33,8 @@ func EnsureLayout(root string) error {
 	if _, err := os.Stat(gitignore); err == nil {
 		return nil
 	}
-	if err := os.WriteFile(gitignore, []byte("secrets/\n"), 0o644); err != nil { //nolint:gosec // G306: a gitignore template holds no secret
+	//nolint:gosec // G306: a gitignore template holds no secret
+	if err := os.WriteFile(gitignore, []byte("secrets/\n"), 0o644); err != nil {
 		return fmt.Errorf("write %s: %w", gitignore, err)
 	}
 	return nil

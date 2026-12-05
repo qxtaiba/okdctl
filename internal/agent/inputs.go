@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -13,9 +14,9 @@ import (
 	"github.com/qxtaiba/okdctl/internal/workspace"
 )
 
-// LoadInputs reads the pull secret, the SSH key and every *.yaml or *.yml
-// extra manifest under the workspace and fills the ISO-baked Inputs; a
-// relative files path resolves against root.
+// LoadInputs reads the pull secret and the SSH key, trimmed of surrounding
+// whitespace, plus every *.yaml or *.yml extra manifest under the workspace
+// and fills the ISO-baked Inputs; a relative files path resolves against root.
 func LoadInputs(cfg *config.Config, inv *model.Inventory, root string) (*model.Inputs, error) {
 	pullSecret, err := os.ReadFile(inputPath(root, cfg.Files.PullSecret))
 	if err != nil {
@@ -35,8 +36,8 @@ func LoadInputs(cfg *config.Config, inv *model.Inventory, root string) (*model.I
 		Network:        cfg.Networking,
 		VLAN:           cfg.Provider.Proxmox.VLAN,
 		Release:        cfg.Distribution.Version,
-		PullSecret:     pullSecret,
-		SSHKey:         sshKey,
+		PullSecret:     bytes.TrimSpace(pullSecret),
+		SSHKey:         bytes.TrimSpace(sshKey),
 		ExtraManifests: manifests,
 	}, nil
 }

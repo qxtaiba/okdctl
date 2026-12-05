@@ -23,6 +23,8 @@ func buildShim(t *testing.T, root string) *Tools {
 case "$PATH" in ` + dir + `:*) ;; *) echo "PATH: $PATH" >&2; exit 98 ;; esac
 printf '%s' '` + isoContent + `' > "$5/agent.x86_64.iso" && chmod 644 "$5/agent.x86_64.iso"
 printf '{}' > "$5/.openshift_install_state.json" && chmod 640 "$5/.openshift_install_state.json"
+mkdir -m 755 "$5/auth" && printf 'kc' > "$5/auth/kubeconfig" && chmod 644 "$5/auth/kubeconfig"
+printf '10.0.0.1' > "$5/rendezvousIP" && chmod 644 "$5/rendezvousIP"
 echo "level=info msg=Generated ISO at $5/agent.x86_64.iso" >&2
 `
 	if err := os.WriteFile(filepath.Join(dir, "openshift-install"), []byte(body), 0o755); err != nil {
@@ -62,11 +64,18 @@ func TestBuildISO_BuildsAndLocksDownTheOutputs(t *testing.T) {
 	if info != want {
 		t.Errorf("info = %+v; want %+v", info, want)
 	}
-	if got := mode(t, workspace.ISOPath(root)); got != 0o600 {
-		t.Errorf("iso mode = %o; want 600", got)
+	cluster := workspace.ClusterDir(root)
+	locked := []string{
+		workspace.ISOPath(root), workspace.StateFilePath(root),
+		workspace.KubeconfigPath(root), filepath.Join(cluster, "rendezvousIP"),
 	}
-	if got := mode(t, workspace.StateFilePath(root)); got != 0o600 {
-		t.Errorf("state file mode = %o; want 600", got)
+	for _, path := range locked {
+		if got := mode(t, path); got != 0o600 {
+			t.Errorf("%s mode = %o; want 600", path, got)
+		}
+	}
+	if got := mode(t, filepath.Join(cluster, "auth")); got != 0o700 {
+		t.Errorf("auth dir mode = %o; want 700", got)
 	}
 	wantLine := "level=info msg=Generated ISO at " + workspace.ISOPath(root)
 	if !slices.Contains(lines, wantLine) {
@@ -92,6 +101,12 @@ func TestBuildISO_InstallerFailureCarriesItsStderr(t *testing.T) {
 	}
 	if info != (ISOInfo{}) {
 		t.Errorf("info = %+v; want zero", info)
+	}
+}
+
+func TestLockDown_AbsentClusterDir(t *testing.T) {
+	if err := LockDown(t.TempDir()); err != nil {
+		t.Fatalf("LockDown: %v", err)
 	}
 }
 

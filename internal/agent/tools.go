@@ -91,7 +91,9 @@ func (t *Tools) atRelease(ctx context.Context, tool releaseTool) bool {
 	return err == nil && res.ExitCode == 0 && strings.Contains(res.Stdout, t.Release)
 }
 
-func (t *Tools) fetchReleaseTool(ctx context.Context, tmp string, sums map[string]string, tool releaseTool, progress func(string)) error {
+func (t *Tools) fetchReleaseTool(ctx context.Context, tmp string, sums map[string]string, tool releaseTool,
+	progress func(string),
+) error {
 	asset := tool.asset + "-" + t.releaseSuffix() + "-" + t.Release + ".tar.gz"
 	sum, ok := sums[asset]
 	if !ok {

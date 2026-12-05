@@ -51,12 +51,29 @@ func TestLoadInputs(t *testing.T) {
 	if string(in.PullSecret) != testPullSecret {
 		t.Errorf("PullSecret = %q", in.PullSecret)
 	}
-	if string(in.SSHKey) != testSSHKey+"\n" {
+	if string(in.SSHKey) != testSSHKey {
 		t.Errorf("SSHKey = %q", in.SSHKey)
 	}
 	if len(in.ExtraManifests) != 2 || string(in.ExtraManifests["98-a.yaml"]) != "a: 1\n" ||
 		string(in.ExtraManifests["99-b.yml"]) != "b: 1\n" {
 		t.Errorf("ExtraManifests = %q", in.ExtraManifests)
+	}
+}
+
+func TestLoadInputs_TrimsTheSecrets(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "ps.json"), testPullSecret+"\n")
+	writeFile(t, filepath.Join(root, "id.pub"), testSSHKey+"\n")
+	cfg := labConfig(func(c *config.Config) {
+		c.Files.PullSecret = filepath.Join(root, "ps.json")
+		c.Files.SSHPublicKey = filepath.Join(root, "id.pub")
+	})
+	in, err := LoadInputs(cfg, mustBuild(t, cfg), root)
+	if err != nil {
+		t.Fatalf("LoadInputs: %v", err)
+	}
+	if string(in.PullSecret) != testPullSecret || string(in.SSHKey) != testSSHKey {
+		t.Errorf("PullSecret/SSHKey = %q/%q; want them without the trailing newline", in.PullSecret, in.SSHKey)
 	}
 }
 

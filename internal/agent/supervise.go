@@ -141,6 +141,7 @@ func (s *supervisor) tick(ctx context.Context) {
 // reportOnce emits prefix+err once per distinct message and re-arms on nil;
 // a failure caused by ctx ending is not reported.
 func (s *supervisor) reportOnce(ctx context.Context, last *string, prefix string, err error) {
+	// Not a logutil.DedupWarner: the sink is progress, not slog.
 	if err == nil {
 		*last = ""
 		return
