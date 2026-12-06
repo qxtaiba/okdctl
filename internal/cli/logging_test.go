@@ -77,6 +77,9 @@ func TestWantsDefaultLogSink(t *testing.T) {
 		want bool
 	}{
 		{initCmd, true},
+		{applyCmd, true},
+		{destroyCmd, true},
+		{statusCmd, false},
 		{versionCmd, false},
 		{rootCmd, false},
 	}
