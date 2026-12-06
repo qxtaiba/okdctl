@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -33,13 +34,14 @@ var privileges = []string{
 	"VM.Snapshot.Rollback",
 }
 
-// VM is one fake VM: the spec it was created from plus its power state and
-// the ISO in its CD-ROM slot.
+// VM is one fake VM: the spec it was created from, its power state, the ISO
+// in its CD-ROM slot and the changes queued for its next stop.
 type VM struct {
-	Ref    proxmox.VMRef
-	Spec   proxmox.VMSpec
-	Status string
-	CDROM  string
+	Ref     proxmox.VMRef
+	Spec    proxmox.VMSpec
+	Status  string
+	CDROM   string
+	Pending []proxmox.Pending
 }
 
 // Fake is an in-memory proxmox.Driver; Calls records every mutating call as
@@ -101,9 +103,9 @@ func (f *Fake) vm(vmid int) (*VM, error) {
 	return vm, nil
 }
 
-// vmOp records the call only once the fail check and the lookup pass, so a
-// refused operation leaves Calls untouched.
-func (f *Fake) vmOp(method string, ref proxmox.VMRef, mutate func(*VM)) (proxmox.Task, error) {
+// vmOp records the call only once the fail check, the lookup and mutate
+// pass, so a refused operation leaves Calls untouched.
+func (f *Fake) vmOp(method string, ref proxmox.VMRef, mutate func(*VM) error) (proxmox.Task, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.Fail[method]; err != nil {
@@ -114,13 +116,50 @@ func (f *Fake) vmOp(method string, ref proxmox.VMRef, mutate func(*VM)) (proxmox
 		return proxmox.Task{}, err
 	}
 	if mutate != nil {
-		mutate(vm)
+		if err := mutate(vm); err != nil {
+			return proxmox.Task{}, err
+		}
 	}
 	return f.record(method, strconv.Itoa(ref.VMID)), nil
 }
 
-func setStatus(status string) func(*VM) {
-	return func(vm *VM) { vm.Status = status }
+func start(vm *VM) error {
+	vm.Status = statusRunning
+	return nil
+}
+
+// stop applies the queued changes the way PVE does on the next power-off.
+func stop(vm *VM) error {
+	for _, p := range vm.Pending {
+		n, _ := strconv.Atoi(p.Pending)
+		switch p.Key {
+		case "cores":
+			vm.Spec.Cores = n
+		case "memory":
+			vm.Spec.MemoryMiB = n
+		}
+	}
+	vm.Pending = nil
+	vm.Status = statusStopped
+	return nil
+}
+
+// queue upserts the pending entry for key; a value equal to the live one
+// drops it instead, as PVE does.
+func (vm *VM) queue(key string, have, want int) {
+	i := slices.IndexFunc(vm.Pending, func(p proxmox.Pending) bool { return p.Key == key })
+	if have == want {
+		if i >= 0 {
+			vm.Pending = slices.Delete(vm.Pending, i, i+1)
+		}
+		return
+	}
+	p := proxmox.Pending{Key: key, Value: strconv.Itoa(have), Pending: strconv.Itoa(want)}
+	if i >= 0 {
+		vm.Pending[i] = p
+		return
+	}
+	vm.Pending = append(vm.Pending, p)
 }
 
 // Version implements proxmox.Driver.
@@ -188,21 +227,39 @@ func (f *Fake) VMConfig(_ context.Context, ref proxmox.VMRef) (proxmox.VMConfig,
 	if err != nil {
 		return proxmox.VMConfig{}, err
 	}
+	spec := &vm.Spec
+	boot := []string{"scsi0"}
+	if vm.CDROM != "" {
+		boot = append(boot, "ide2")
+	}
+	disks := make(map[string]proxmox.DiskConfig, len(spec.Disks))
+	for _, d := range spec.Disks {
+		disks[d.Slot] = proxmox.DiskConfig{
+			Storage: d.Storage, VolID: d.Storage + ":vm-" + strconv.Itoa(spec.VMID) + "-disk-" + d.Slot,
+			SizeGiB: d.SizeGiB, Serial: d.Serial, IOThread: true, Discard: true,
+		}
+	}
 	return proxmox.VMConfig{
-		Name: vm.Spec.Name, Tags: []string{vm.Spec.Tag}, MAC: vm.Spec.MAC, MACs: []string{vm.Spec.MAC},
-		CDROM: vm.CDROM, MemoryMiB: vm.Spec.MemoryMiB, Cores: vm.Spec.Cores,
+		Name: spec.Name, Cores: spec.Cores, Sockets: 1, CPUType: spec.CPUType, MemoryMiB: spec.MemoryMiB,
+		Balloon: 0, BIOS: "ovmf", Machine: "q35", SCSIHW: "virtio-scsi-single", OSType: "l26",
+		OnBoot: true, AgentEnabled: true, BootOrder: boot, Tags: []string{spec.Tag},
+		NICModel: "virtio", MAC: spec.MAC, MACs: []string{spec.MAC}, Bridge: spec.Bridge, VLAN: spec.VLAN,
+		Disks: disks, EFI: &proxmox.EFIConfig{Storage: spec.EFIStorage}, CDROM: vm.CDROM,
 	}, nil
 }
 
-// VMPending implements proxmox.Driver; the fake queues nothing.
+// VMPending implements proxmox.Driver.
 func (f *Fake) VMPending(_ context.Context, ref proxmox.VMRef) ([]proxmox.Pending, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.Fail["VMPending"]; err != nil {
 		return nil, err
 	}
-	_, err := f.vm(ref.VMID)
-	return nil, err
+	vm, err := f.vm(ref.VMID)
+	if err != nil {
+		return nil, err
+	}
+	return slices.Clone(vm.Pending), nil
 }
 
 // CreateVM implements proxmox.Driver: a second create of the same VMID is a
@@ -225,49 +282,76 @@ func (f *Fake) CreateVM(_ context.Context, node string, spec proxmox.VMSpec) (pr
 	return f.record("CreateVM", strconv.Itoa(spec.VMID)), nil
 }
 
-// UpdateVM implements proxmox.Driver, applying Cores, MemoryMiB and Tags.
+// UpdateVM implements proxmox.Driver: Tags apply at once, while Cores and
+// MemoryMiB on a running VM queue as pending until Stop or Shutdown.
 func (f *Fake) UpdateVM(_ context.Context, ref proxmox.VMRef, patch proxmox.VMPatch, _ string) (proxmox.Task, error) {
-	return f.vmOp("UpdateVM", ref, func(vm *VM) {
-		if patch.Cores != nil {
-			vm.Spec.Cores = *patch.Cores
-		}
-		if patch.MemoryMiB != nil {
-			vm.Spec.MemoryMiB = *patch.MemoryMiB
-		}
+	return f.vmOp("UpdateVM", ref, func(vm *VM) error {
 		if len(patch.Tags) > 0 {
 			vm.Spec.Tag = patch.Tags[0]
 		}
+		running := vm.Status == statusRunning
+		if patch.Cores != nil {
+			if running {
+				vm.queue("cores", vm.Spec.Cores, *patch.Cores)
+			} else {
+				vm.Spec.Cores = *patch.Cores
+			}
+		}
+		if patch.MemoryMiB != nil {
+			if running {
+				vm.queue("memory", vm.Spec.MemoryMiB, *patch.MemoryMiB)
+			} else {
+				vm.Spec.MemoryMiB = *patch.MemoryMiB
+			}
+		}
+		return nil
 	})
 }
 
-// ResizeDisk implements proxmox.Driver.
-func (f *Fake) ResizeDisk(_ context.Context, ref proxmox.VMRef, _, _ string) (proxmox.Task, error) {
-	return f.vmOp("ResizeDisk", ref, nil)
+// ResizeDisk implements proxmox.Driver; size is <N>G to set or +<N>G to grow.
+func (f *Fake) ResizeDisk(_ context.Context, ref proxmox.VMRef, disk, size string) (proxmox.Task, error) {
+	return f.vmOp("ResizeDisk", ref, func(vm *VM) error {
+		i := slices.IndexFunc(vm.Spec.Disks, func(d proxmox.DiskSpec) bool { return d.Slot == disk })
+		if i < 0 {
+			return fmt.Errorf("resize %s: no such disk", disk)
+		}
+		n, grow := strings.CutPrefix(size, "+")
+		bytes, err := proxmox.ParseSize(n)
+		if err != nil {
+			return fmt.Errorf("resize %s: %w", disk, err)
+		}
+		gib := int(bytes >> 30)
+		if grow {
+			gib += vm.Spec.Disks[i].SizeGiB
+		}
+		vm.Spec.Disks[i].SizeGiB = gib
+		return nil
+	})
 }
 
 // DetachISO implements proxmox.Driver.
 func (f *Fake) DetachISO(_ context.Context, ref proxmox.VMRef) (proxmox.Task, error) {
-	return f.vmOp("DetachISO", ref, func(vm *VM) { vm.CDROM = "" })
+	return f.vmOp("DetachISO", ref, func(vm *VM) error { vm.CDROM = ""; return nil })
 }
 
 // DeleteVM implements proxmox.Driver.
 func (f *Fake) DeleteVM(_ context.Context, ref proxmox.VMRef) (proxmox.Task, error) {
-	return f.vmOp("DeleteVM", ref, func(*VM) { delete(f.VMs, ref.VMID) })
+	return f.vmOp("DeleteVM", ref, func(*VM) error { delete(f.VMs, ref.VMID); return nil })
 }
 
 // Start implements proxmox.Driver.
 func (f *Fake) Start(_ context.Context, ref proxmox.VMRef) (proxmox.Task, error) {
-	return f.vmOp("Start", ref, setStatus(statusRunning))
+	return f.vmOp("Start", ref, start)
 }
 
 // Shutdown implements proxmox.Driver.
 func (f *Fake) Shutdown(_ context.Context, ref proxmox.VMRef, _ time.Duration, _ bool) (proxmox.Task, error) {
-	return f.vmOp("Shutdown", ref, setStatus(statusStopped))
+	return f.vmOp("Shutdown", ref, stop)
 }
 
 // Stop implements proxmox.Driver.
 func (f *Fake) Stop(_ context.Context, ref proxmox.VMRef) (proxmox.Task, error) {
-	return f.vmOp("Stop", ref, setStatus(statusStopped))
+	return f.vmOp("Stop", ref, stop)
 }
 
 // Reset implements proxmox.Driver.
