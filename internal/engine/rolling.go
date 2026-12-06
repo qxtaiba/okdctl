@@ -1,0 +1,270 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/qxtaiba/okdctl/internal/cluster"
+	"github.com/qxtaiba/okdctl/internal/executor"
+	"github.com/qxtaiba/okdctl/internal/model"
+	"github.com/qxtaiba/okdctl/internal/proxmox"
+	"github.com/qxtaiba/okdctl/internal/steps"
+)
+
+const vmStopped = "stopped"
+
+// rolling is the disruptive tail of one apply run: every prune, then the
+// power cycles of the workers and then the masters, each followed by the
+// before_next_node hook when its step ran in this run.
+type rolling struct {
+	*applyState
+	ran map[string]bool
+}
+
+func (st *applyState) rolling(rows []PlanRow) []steps.StepDef {
+	r := &rolling{applyState: st, ran: map[string]bool{}}
+	var defs []steps.StepDef
+	for i := range rows {
+		if row := &rows[i]; row.Spec == nil && row.VM != nil && hasKind(row, ActPrune) {
+			defs = append(defs, r.pruneSteps(row)...)
+		}
+	}
+	for _, role := range []model.Role{model.RoleWorker, model.RoleMaster} {
+		for i := range rows {
+			if row := &rows[i]; row.Role == role && row.VM != nil && hasKind(row, ActPowerCycle) {
+				defs = append(defs, r.cycleSteps(row)...)
+			}
+		}
+	}
+	return defs
+}
+
+// withHook marks the node as touched when the step's Exec runs and follows
+// it with the hook step that fires on that mark.
+func (r *rolling) withHook(def *steps.StepDef, name string) []steps.StepDef {
+	exec := def.Exec
+	def.Exec = func(ctx context.Context, progress steps.Progress) error {
+		r.ran[name] = true
+		return exec(ctx, progress)
+	}
+	return []steps.StepDef{*def, r.hookStep(name)}
+}
+
+func (r *rolling) hookStep(name string) steps.StepDef {
+	command := r.cfg.Lifecycle.BeforeNextNode.Command
+	return steps.StepDef{
+		ID: steps.StepID("hook:" + name), Name: "Run the before_next_node hook after " + name,
+		SkipWhen: func() bool { return command == "" || !r.ran[name] },
+		SkipReasonFunc: func() string {
+			if command == "" {
+				return "hook command empty"
+			}
+			return "node untouched"
+		},
+		Exec: func(ctx context.Context, progress steps.Progress) error { return r.hook(ctx, name, progress) },
+	}
+}
+
+// hook runs the command under its own timeout, which is reported as the
+// hook's failure and never as the run's cancellation.
+func (r *rolling) hook(ctx context.Context, name string, progress steps.Progress) error {
+	h := &r.cfg.Lifecycle.BeforeNextNode
+	hookCtx := ctx
+	if h.Timeout > 0 {
+		var cancel context.CancelFunc
+		hookCtx, cancel = context.WithTimeout(ctx, h.Timeout)
+		defer cancel()
+	}
+	progress("run before_next_node hook for " + name)
+	ex := executor.New(executor.WithEnv([]string{"OKDCTL_NODE=" + name}))
+	res, err := ex.Run(hookCtx, "/bin/sh", "-c", h.Command)
+	for _, out := range []string{res.Stdout, res.Stderr} {
+		for line := range strings.Lines(out) {
+			progress(strings.TrimRight(line, "\n"))
+		}
+	}
+	switch {
+	case err != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded):
+		return fmt.Errorf("before_next_node hook for %s: timed out after %s", name, h.Timeout)
+	case err != nil:
+		return fmt.Errorf("before_next_node hook for %s: %w", name, err)
+	case res.ExitCode != 0:
+		return fmt.Errorf("before_next_node hook for %s: exit %d", name, res.ExitCode)
+	}
+	return nil
+}
+
+func (r *rolling) pruneSteps(row *PlanRow) []steps.StepDef {
+	vm := *row.VM
+	return r.withHook(&steps.StepDef{
+		ID: steps.StepID("prune:" + row.Name), Name: "Drain and delete " + row.Name,
+		AlreadyDone: func(ctx context.Context) (bool, error) { return r.vmGone(ctx, vm.VMID) },
+		Exec:        func(ctx context.Context, progress steps.Progress) error { return r.prune(ctx, &vm, progress) },
+	}, row.Name)
+}
+
+func (r *rolling) vmGone(ctx context.Context, vmid int) (bool, error) {
+	vms, err := r.taggedVMs(ctx)
+	if err != nil {
+		return false, err
+	}
+	return slices.IndexFunc(vms, byVMID(vmid)) < 0, nil
+}
+
+// prune drains and deletes the Node when the cluster still has one, then
+// stops the VM if it runs and deletes it.
+func (r *rolling) prune(ctx context.Context, vm *proxmox.VMSummary, progress steps.Progress) error {
+	node, err := r.node(ctx, vm.Name)
+	if err != nil {
+		return err
+	}
+	if node != nil {
+		if err := r.drain(ctx, vm.Name, progress); err != nil {
+			return err
+		}
+		progress("delete node " + vm.Name)
+		if err := r.oc.DeleteNode(ctx, vm.Name); err != nil {
+			return err
+		}
+	}
+	status, err := r.d.Driver.Status(ctx, vm.VMRef)
+	if err != nil {
+		return fmt.Errorf("read status of %s: %w", vm.Name, err)
+	}
+	if status.Status == vmRunning {
+		progress("stop " + vm.Name)
+		task, err := r.d.Driver.Stop(ctx, vm.VMRef)
+		if err := await(ctx, r.d.Driver, "stop "+vm.Name, task, err); err != nil {
+			return err
+		}
+	}
+	progress("delete vm " + vm.Name)
+	task, err := r.d.Driver.DeleteVM(ctx, vm.VMRef)
+	return await(ctx, r.d.Driver, "delete "+vm.Name, task, err)
+}
+
+func (r *rolling) cycleSteps(row *PlanRow) []steps.StepDef {
+	name, ref, master := row.Name, row.VM.VMRef, row.Role == model.RoleMaster
+	return r.withHook(&steps.StepDef{
+		ID: steps.StepID("power-cycle:" + name), Name: "Power-cycle " + name,
+		AlreadyDone: func(ctx context.Context) (bool, error) { return r.cycled(ctx, name, ref) },
+		Exec: func(ctx context.Context, progress steps.Progress) error {
+			return r.powerCycle(ctx, name, ref, master, progress)
+		},
+	}, name)
+}
+
+// cycled is a VM with nothing queued whose Node is Ready and schedulable: a
+// cold boot or a hot-plug already applied the change.
+func (r *rolling) cycled(ctx context.Context, name string, ref proxmox.VMRef) (bool, error) {
+	queued, err := r.d.Driver.VMPending(ctx, ref)
+	if err != nil {
+		return false, fmt.Errorf("read pending changes of %s: %w", name, err)
+	}
+	if len(queued) > 0 {
+		return false, nil
+	}
+	node, err := r.node(ctx, name)
+	if err != nil {
+		return false, err
+	}
+	return node != nil && node.Ready && !node.Unschedulable, nil
+}
+
+// powerCycle drains the node, shuts it down from inside, waits for Proxmox
+// to see it stopped, starts it and waits for the Node Ready; a master passes
+// the etcd gate before and after.
+func (r *rolling) powerCycle(ctx context.Context, name string, ref proxmox.VMRef, master bool, progress steps.Progress) error {
+	if master {
+		if err := r.etcdGate(ctx, progress); err != nil {
+			return err
+		}
+	}
+	if err := r.drain(ctx, name, progress); err != nil {
+		return err
+	}
+	progress("shut down " + name)
+	if err := r.oc.Poweroff(ctx, name); err != nil {
+		return err
+	}
+	if err := poll(ctx, r.poll.stopEvery, r.poll.stopBudget, progress, "vm "+name, r.stopped(name, ref)); err != nil {
+		return err
+	}
+	progress("start " + name)
+	task, err := r.d.Driver.Start(ctx, ref)
+	if err := await(ctx, r.d.Driver, "start "+name, task, err); err != nil {
+		return err
+	}
+	if err := poll(ctx, r.poll.readyEvery, r.poll.readyBudget, progress, "node "+name, r.ready(name)); err != nil {
+		return err
+	}
+	progress("uncordon " + name)
+	if err := r.oc.Uncordon(ctx, name); err != nil {
+		return err
+	}
+	if master {
+		return r.etcdGate(ctx, progress)
+	}
+	return nil
+}
+
+func (r *rolling) drain(ctx context.Context, name string, progress steps.Progress) error {
+	progress("cordon " + name)
+	if err := r.oc.Cordon(ctx, name); err != nil {
+		return err
+	}
+	progress("drain " + name)
+	return r.oc.Drain(ctx, name, r.cfg.Lifecycle.DrainTimeout, progress)
+}
+
+func (r *rolling) etcdGate(ctx context.Context, progress steps.Progress) error {
+	ok, reason, err := r.oc.EtcdGate(ctx)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("etcd gate: %s", reason)
+	}
+	progress("etcd gate: 3 members available, none degraded or progressing")
+	return nil
+}
+
+func (r *rolling) stopped(name string, ref proxmox.VMRef) func(context.Context) (string, error) {
+	return func(ctx context.Context) (string, error) {
+		status, err := r.d.Driver.Status(ctx, ref)
+		if err != nil {
+			return "", err
+		}
+		if status.Status == vmStopped {
+			return "", nil
+		}
+		return "vm " + name + " still " + status.Status, nil
+	}
+}
+
+func (r *rolling) ready(name string) func(context.Context) (string, error) {
+	return func(ctx context.Context) (string, error) {
+		node, err := r.node(ctx, name)
+		if err != nil {
+			return "", err
+		}
+		if node != nil && node.Ready {
+			return "", nil
+		}
+		return "node " + name + " not ready", nil
+	}
+}
+
+func (r *rolling) node(ctx context.Context, name string) (*cluster.Node, error) {
+	nodes, err := r.oc.Nodes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if i := slices.IndexFunc(nodes, func(n cluster.Node) bool { return n.Name == name }); i >= 0 {
+		return &nodes[i], nil
+	}
+	return nil, nil
+}

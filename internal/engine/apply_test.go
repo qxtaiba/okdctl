@@ -39,6 +39,7 @@ var (
 	applyStepIDs = []string{
 		"preflight", "ensure-tools", "reconfigure:" + worker0, "grow:" + worker0,
 		"render-join", "build-join-iso", "upload-join-iso", "create-vms", "start-vms", "monitor-join", "detach-join-media",
+		"power-cycle:" + worker0, "hook:" + worker0,
 	}
 	shortPoll = pollTimings{
 		settleEvery: 5 * time.Millisecond, settleBudget: 60 * time.Millisecond,
@@ -147,7 +148,12 @@ func (h *harness) joinFixtures(t *testing.T, name string) {
 
 func (h *harness) plan(t *testing.T) *ApplyPlan {
 	t.Helper()
-	p, err := PlanApply(context.Background(), h.deps(), ApplyOptions{})
+	return h.planWith(t, ApplyOptions{})
+}
+
+func (h *harness) planWith(t *testing.T, opts ApplyOptions) *ApplyPlan {
+	t.Helper()
+	p, err := PlanApply(context.Background(), h.deps(), opts)
 	if err != nil {
 		t.Fatalf("PlanApply: %v", err)
 	}
@@ -409,18 +415,18 @@ func TestApply_DisruptiveNeedsYes(t *testing.T) {
 	if _, err := Apply(context.Background(), p, true); err != nil {
 		t.Fatalf("Apply with yes: %v", err)
 	}
-	if !slices.Contains(h.rep.started, "reconfigure:"+n.Name) {
-		t.Errorf("started = %q; want the reconfigure", h.rep.started)
+	if want := []string{"ensure-tools", "reconfigure:" + n.Name, "power-cycle:" + n.Name}; !slices.Equal(h.rep.started, want) {
+		t.Errorf("started = %q; want %q", h.rep.started, want)
 	}
-	if want := []proxmox.Pending{{Key: "cores", Value: "1", Pending: "2"}}; !slices.Equal(vm.Pending, want) || vm.Spec.Cores != 1 {
-		t.Errorf("vm = %+v; want cores queued for the power cycle", vm)
+	if len(vm.Pending) != 0 || vm.Spec.Cores != 2 {
+		t.Errorf("vm = %+v; want the cores applied by the power cycle", vm)
 	}
 
 	if _, err := Apply(context.Background(), p, true); err != nil {
 		t.Fatalf("Apply once more: %v", err)
 	}
-	if got := h.rep.skipped("already done"); !slices.Equal(got, []string{"reconfigure:" + n.Name}) {
-		t.Errorf("skipped = %q; want the queued reconfigure", got)
+	if got := h.rep.skipped("already done"); !slices.Equal(got, []string{"reconfigure:" + n.Name, "power-cycle:" + n.Name}) {
+		t.Errorf("skipped = %q; want the reconfigure and the cycle", got)
 	}
 	if got := h.calls("UpdateVM "); len(got) != 1 {
 		t.Errorf("calls = %q; want one UpdateVM", h.fake.Calls)
