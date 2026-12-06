@@ -46,7 +46,7 @@ func (st *applyState) join(nodes []model.NodeSpec) *joinBatch {
 func (j *joinBatch) steps() []steps.StepDef {
 	return []steps.StepDef{
 		{ID: "render-join", Name: "Render the join inputs", Exec: j.render},
-		{ID: "build-join-iso", Name: "Build the join ISO", AlreadyDone: j.isoFresh, Exec: j.buildISO},
+		{ID: "build-join-iso", Name: "Build the join ISO", AlreadyDone: j.isoUsable, Exec: j.buildISO},
 		{ID: "upload-join-iso", Name: "Upload the join ISO to Proxmox", AlreadyDone: j.isoUploaded, Exec: j.uploadISO},
 		{ID: "create-vms", Name: "Create the VMs", AlreadyDone: j.vmsCreated, Exec: j.createVMs},
 		{ID: "start-vms", Name: "Start the VMs", AlreadyDone: j.vmsRunning, Exec: j.startVMs},
@@ -80,7 +80,10 @@ func (j *joinBatch) render(_ context.Context, progress steps.Progress) error {
 	return nil
 }
 
-func (j *joinBatch) isoFresh(context.Context) (bool, error) {
+// isoUsable is the local ISO younger than 24 h, or of any age once every
+// batch VM exists: the VMs boot that image and a rebuild would swap it under
+// them.
+func (j *joinBatch) isoUsable(ctx context.Context) (bool, error) {
 	fi, err := os.Stat(j.path())
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
@@ -88,7 +91,10 @@ func (j *joinBatch) isoFresh(context.Context) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("stat join iso: %w", err)
 	}
-	return j.d.now().Sub(fi.ModTime()) < joinISOMaxAge, nil
+	if j.d.now().Sub(fi.ModTime()) < joinISOMaxAge {
+		return true, nil
+	}
+	return j.haveVMs(ctx, j.nodes)
 }
 
 // buildISO clears the join directory on failure so the next run renders and
@@ -228,16 +234,11 @@ func (j *joinBatch) mediaDetached(ctx context.Context) (bool, error) {
 			return false, nil
 		}
 	}
-	listed, err := j.media().anyByPrefix(ctx, joinPrefix(j.inv.InfraID))
-	if err != nil || listed {
-		return false, err
-	}
-	return !present(workspace.JoinDir(j.root)), nil
+	return j.joinMediaGone(ctx)
 }
 
-// detachMedia ejects the join ISO from the batch's VMs, deletes every join
-// volume of the cluster and removes the join directory with the ISO and its
-// token inside.
+// detachMedia ejects the join ISO from the batch's VMs, then clears the
+// cluster's join media.
 func (j *joinBatch) detachMedia(ctx context.Context, progress steps.Progress) error {
 	vms, err := j.batchVMs(ctx)
 	if err != nil {
@@ -246,10 +247,26 @@ func (j *joinBatch) detachMedia(ctx context.Context, progress steps.Progress) er
 	if err := ejectAll(ctx, j.d.Driver, vms, progress); err != nil {
 		return err
 	}
-	if err := j.media().deleteByPrefix(ctx, joinPrefix(j.inv.InfraID), progress); err != nil {
+	return j.clearJoinMedia(ctx, progress)
+}
+
+// joinMediaGone reports whether no host lists a join volume of the cluster
+// and the join directory is gone.
+func (st *applyState) joinMediaGone(ctx context.Context) (bool, error) {
+	listed, err := newMedia(st.d, &st.inv).anyByPrefix(ctx, joinPrefix(st.inv.InfraID))
+	if err != nil || listed {
+		return false, err
+	}
+	return !present(workspace.JoinDir(st.root)), nil
+}
+
+// clearJoinMedia deletes every join volume of the cluster from the placement
+// hosts and removes the join directory with the ISO and its token inside.
+func (st *applyState) clearJoinMedia(ctx context.Context, progress steps.Progress) error {
+	if err := newMedia(st.d, &st.inv).deleteByPrefix(ctx, joinPrefix(st.inv.InfraID), progress); err != nil {
 		return err
 	}
-	if err := os.RemoveAll(workspace.JoinDir(j.root)); err != nil {
+	if err := os.RemoveAll(workspace.JoinDir(st.root)); err != nil {
 		return fmt.Errorf("remove join dir: %w", err)
 	}
 	return nil

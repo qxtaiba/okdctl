@@ -251,6 +251,10 @@ func TestApply_JoinResumes(t *testing.T) {
 		t.Fatalf("Apply = %v; want the start failure", err)
 	}
 	isoPath := agent.JoinISOPath(h.root, agent.JoinISOName(infraID, []string{n.Name}))
+	old := time.Now().Add(-25 * time.Hour)
+	if err := os.Chtimes(isoPath, old, old); err != nil {
+		t.Fatal(err)
+	}
 	before := mtime(t, isoPath)
 	creates := len(h.calls("CreateVM "))
 	delete(h.fake.Fail, "Start")
@@ -272,7 +276,7 @@ func TestApply_JoinResumes(t *testing.T) {
 		t.Errorf("CreateVM calls = %d; want %d", got, creates)
 	}
 	if !during.Equal(before) {
-		t.Errorf("iso mtime changed on resume: %v -> %v", before, during)
+		t.Errorf("stale iso rebuilt on resume although its vms exist: %v -> %v", before, during)
 	}
 	if got := h.rep.skipped("already done"); !slices.Equal(got, []string{"build-join-iso", "upload-join-iso", "create-vms"}) {
 		t.Errorf("skipped = %q", got)
@@ -425,7 +429,11 @@ func TestApply_EjectsLeftoverJoinISO(t *testing.T) {
 	infraID := h.synced(t)
 	n := &h.workers(t, 1)[0]
 	vm := h.existing(t, n)
-	vm.CDROM = "local:iso/" + agent.JoinISOName(infraID, []string{n.Name})
+	iso := agent.JoinISOName(infraID, []string{n.Name})
+	volID := "local:iso/" + iso
+	vm.CDROM = volID
+	h.fake.ISOs["pve/local"] = append(h.fake.ISOs["pve/local"], proxmox.Volume{VolID: volID, Size: 13})
+	write(t, agent.JoinISOPath(h.root, iso), "fake join iso")
 	h.fixture(t, "nodes", nodeList(append(slices.Clone(masterNames), n.Name)...))
 	p := h.plan(t)
 	if got := kinds(rowNamed(t, p, n.Name)); !slices.Equal(got, []ActionKind{ActEject}) {
@@ -438,7 +446,17 @@ func TestApply_EjectsLeftoverJoinISO(t *testing.T) {
 	if want := []string{"ensure-tools", "eject:" + n.Name}; !slices.Equal(res.Executed, want) {
 		t.Errorf("Executed = %q; want %q", res.Executed, want)
 	}
-	if vm.CDROM != "" || !slices.Equal(h.fake.Calls, []string{"DetachISO " + itoa(n.VMID)}) {
-		t.Errorf("cdrom = %q, calls = %q", vm.CDROM, h.fake.Calls)
+	if want := []string{"DetachISO " + itoa(n.VMID), "DeleteVolume pve/local " + volID}; vm.CDROM != "" || !slices.Equal(h.fake.Calls, want) {
+		t.Errorf("cdrom = %q, calls = %q; want %q", vm.CDROM, h.fake.Calls, want)
+	}
+	if slices.ContainsFunc(h.fake.ISOs["pve/local"], func(v proxmox.Volume) bool { return v.VolID == volID }) || exists(workspace.JoinDir(h.root)) {
+		t.Errorf("join media left behind: pve %v, join dir %v", h.fake.ISOs["pve/local"], exists(workspace.JoinDir(h.root)))
+	}
+
+	if _, err := Apply(context.Background(), p, false); err != nil {
+		t.Fatalf("Apply again: %v", err)
+	}
+	if got := h.rep.skipped("already done"); !slices.Equal(got, []string{"eject:" + n.Name}) {
+		t.Errorf("skipped on re-run = %q; want the eject", got)
 	}
 }
