@@ -138,7 +138,7 @@ func writeMinimalConfig(path string, w io.Writer) error {
 		return (&errtypes.ConfigError{Msg: path + " already exists"}).
 			WithHint("remove it, or pass --output-file to write elsewhere")
 	}
-	if err := saveConfig(config.MinimalConfig(), path, w); err != nil {
+	if err := saveConfig(config.MinimalConfig(), path, w, initRetryHint); err != nil {
 		return err
 	}
 	logutil.Info("configuration saved", logutil.LF("path", path))
@@ -157,16 +157,19 @@ func withProjectLock(projectRoot, verb string, fn func() error) error {
 }
 
 func persistWizardConfig(result *wizard.Result, path string, seeded *credentials.ProxmoxCredentials, w io.Writer) error {
-	if err := saveConfig(result.Config, path, w); err != nil {
+	if err := saveConfig(result.Config, path, w, initRetryHint); err != nil {
 		return err
 	}
 	return writeCredentialsEnv(&result.Secrets, path, seeded)
 }
 
-func saveConfig(cfg *config.Config, path string, w io.Writer) error {
+// initRetryHint is the hint init's saves attach to a config that fails
+// validation; the node verbs pass their own.
+const initRetryHint = "review the errors listed above and run okdctl init again"
+
+func saveConfig(cfg *config.Config, path string, w io.Writer, hint string) error {
 	if result := validateConfig(cfg, w); !result.IsValid() {
-		return (&errtypes.ConfigError{Msg: "config validation failed, nothing written", Err: result}).
-			WithHint("review the errors listed above and run okdctl init again")
+		return (&errtypes.ConfigError{Msg: "config validation failed, nothing written", Err: result}).WithHint(hint)
 	}
 	if err := config.NewLoader().Save(cfg, path); err != nil {
 		return fmt.Errorf("save configuration: %w", err)

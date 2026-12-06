@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/qxtaiba/okdctl/internal/config"
@@ -247,6 +248,9 @@ func TestNode_InvalidEditWritesNothing(t *testing.T) {
 		t.Fatalf("err = %T %v, want *errtypes.ConfigError", err, err)
 	}
 	assertExit(t, err, 2)
+	if d, _ := errtypes.Describe(err); !strings.Contains(d.Hint, "config validate") || strings.Contains(d.Hint, "init") {
+		t.Errorf("hint = %q, want it to name config validate and not init", d.Hint)
+	}
 	if h.deps != nil || out != "" {
 		t.Fatalf("deps = %v stdout = %q, want no plan and nothing on stdout", h.deps, out)
 	}
