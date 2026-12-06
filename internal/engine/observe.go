@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/qxtaiba/okdctl/internal/agent"
+	"github.com/qxtaiba/okdctl/internal/cluster"
 	"github.com/qxtaiba/okdctl/internal/errtypes"
 	"github.com/qxtaiba/okdctl/internal/model"
 	"github.com/qxtaiba/okdctl/internal/proxmox"
@@ -48,11 +49,19 @@ func Observe(ctx context.Context, d *Deps) (Observation, error) {
 	}
 	tools := d.tools()
 	if obs.ClusterUp = clusterUp(ctx, d, tools); obs.ClusterUp {
-		if obs.Nodes, err = d.oc(tools).Nodes(ctx); err != nil {
+		if obs.Nodes, err = clusterNodes(ctx, d, tools); err != nil {
 			return obs, err
 		}
 	}
 	return obs, nil
+}
+
+// clusterNodes bounds the nodes read like the probe: oc adds no request
+// timeout of its own, so a hanging API must not stall the gate.
+func clusterNodes(ctx context.Context, d *Deps, tools *agent.Tools) ([]cluster.Node, error) {
+	ctx, cancel := context.WithTimeout(ctx, clusterProbeTimeout)
+	defer cancel()
+	return d.oc(tools).Nodes(ctx)
 }
 
 // vmConfigs reads every VM's config and queued changes, keyed by VMID.

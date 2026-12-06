@@ -193,11 +193,14 @@ func needsAPI(kind ActionKind) string {
 func (p *planner) nodeRow(n *model.NodeSpec) PlanRow {
 	r := PlanRow{Name: n.Name, Role: n.Role, VMID: n.VMID, Spec: n, VM: p.vm(n.VMID), Node: p.node(n.Name)}
 	if r.VM == nil {
-		if !p.obs.ClusterUp {
+		switch {
+		case !p.obs.ClusterUp:
 			p.refuse(&r, needsAPI(ActJoin))
-			return r
+		case r.Node != nil:
+			p.refuse(&r, "node "+n.Name+" exists without its vm; delete the node or run okdctl node replace (slice 5)")
+		default:
+			r.Actions = []Action{{Kind: ActCreate}, {Kind: ActJoin}}
 		}
-		r.Actions = []Action{{Kind: ActCreate}, {Kind: ActJoin}}
 		return r
 	}
 	if r.Config = p.config(n.VMID); r.Config != nil {
