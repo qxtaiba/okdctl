@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/qxtaiba/okdctl/internal/agent"
 	"github.com/qxtaiba/okdctl/internal/errtypes"
 	"github.com/qxtaiba/okdctl/internal/model"
 	"github.com/qxtaiba/okdctl/internal/proxmox"
@@ -16,9 +17,10 @@ import (
 
 const clusterProbeTimeout = 15 * time.Second
 
-// Observe reads the cluster record, the VMs carrying its tag, where its
-// install media still lives and whether the installed cluster answers; a
-// failed Proxmox query is an error, never an empty observation.
+// Observe reads the cluster record, the VMs carrying its tag with their
+// configs and queued changes, where its install media still lives and, when
+// the installed cluster answers, its Nodes; a failed Proxmox query is an
+// error, never an empty observation.
 func Observe(ctx context.Context, d *Deps) (Observation, error) {
 	var obs Observation
 	rec, err := model.LoadRecord(workspace.RecordPath(d.Root))
@@ -33,16 +35,43 @@ func Observe(ctx context.Context, d *Deps) (Observation, error) {
 			return obs, fmt.Errorf("list vms: %w", err)
 		}
 		obs.VMs = taggedVMs(vms, rec.InfraID)
+		if obs.Configs, obs.Pending, err = vmConfigs(ctx, d.Driver, obs.VMs); err != nil {
+			return obs, err
+		}
 		inv, err := model.Build(d.Cfg, rec.InfraID)
 		if err != nil {
 			return obs, fmt.Errorf("build node model: %w", err)
 		}
-		if obs.MediaDetached, err = newMedia(d, &inv).detached(ctx, obs.VMs); err != nil {
+		if obs.MediaDetached, err = newMedia(d, &inv).detached(ctx, obs.Configs); err != nil {
 			return obs, err
 		}
 	}
-	obs.ClusterUp = clusterUp(ctx, d)
+	tools := d.tools()
+	if obs.ClusterUp = clusterUp(ctx, d, tools); obs.ClusterUp {
+		if obs.Nodes, err = d.oc(tools).Nodes(ctx); err != nil {
+			return obs, err
+		}
+	}
 	return obs, nil
+}
+
+// vmConfigs reads every VM's config and queued changes, keyed by VMID.
+func vmConfigs(ctx context.Context, driver proxmox.Driver, vms []proxmox.VMSummary) (configs map[int]proxmox.VMConfig, pending map[int][]proxmox.Pending, err error) {
+	configs = make(map[int]proxmox.VMConfig, len(vms))
+	pending = make(map[int][]proxmox.Pending, len(vms))
+	for i := range vms {
+		vm := &vms[i]
+		cfg, err := driver.VMConfig(ctx, vm.VMRef)
+		if err != nil {
+			return nil, nil, fmt.Errorf("read config of %s: %w", vm.Name, err)
+		}
+		queued, err := driver.VMPending(ctx, vm.VMRef)
+		if err != nil {
+			return nil, nil, fmt.Errorf("read pending changes of %s: %w", vm.Name, err)
+		}
+		configs[vm.VMID], pending[vm.VMID] = cfg, queued
+	}
+	return configs, pending, nil
 }
 
 func taggedVMs(vms []proxmox.VMSummary, tag string) []proxmox.VMSummary {
@@ -53,8 +82,7 @@ func taggedVMs(vms []proxmox.VMSummary, tag string) []proxmox.VMSummary {
 
 // clusterUp answers false without running oc when the kubeconfig or the oc
 // binary is absent, and false when the API does not answer in time.
-func clusterUp(ctx context.Context, d *Deps) bool {
-	tools := d.tools()
+func clusterUp(ctx context.Context, d *Deps, tools *agent.Tools) bool {
 	for _, path := range []string{workspace.KubeconfigPath(d.Root), tools.Path("oc")} {
 		if !present(path) {
 			return false
