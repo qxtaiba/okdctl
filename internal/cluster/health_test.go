@@ -157,8 +157,82 @@ func TestNodesNotReady(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NodesNotReady: %v", err)
 	}
-	if want := []string{"lab-master1"}; !slices.Equal(got, want) {
+	if want := []string{"lab-worker1"}; !slices.Equal(got, want) {
 		t.Errorf("not ready = %q; want %q", got, want)
 	}
 	s.wantArgv(t, "get nodes -o json")
+}
+
+func TestClusterVersion(t *testing.T) {
+	t.Run("available", func(t *testing.T) {
+		s := newShim(t)
+		s.fixture(t, "cv.json")
+		version, available, err := s.oc.ClusterVersion(context.Background())
+		if err != nil || version != "4.21.0-okd-scos.1" || !available {
+			t.Fatalf("ClusterVersion = %q, %v, %v; want 4.21.0-okd-scos.1 available", version, available, err)
+		}
+		s.wantArgv(t, "get clusterversion version --ignore-not-found -o json")
+	})
+
+	t.Run("not yet available", func(t *testing.T) {
+		s := newShim(t)
+		s.stdout(t, bytes.ReplaceAll(readFixture(t, "cv.json"),
+			[]byte(`"status": "True",
+        "type": "Available"`), []byte(`"status": "False",
+        "type": "Available"`)))
+		version, available, err := s.oc.ClusterVersion(context.Background())
+		if err != nil || version != "4.21.0-okd-scos.1" || available {
+			t.Fatalf("ClusterVersion = %q, %v, %v; want 4.21.0-okd-scos.1 unavailable", version, available, err)
+		}
+	})
+
+	t.Run("not created yet", func(t *testing.T) {
+		s := newShim(t)
+		version, available, err := s.oc.ClusterVersion(context.Background())
+		if err != nil || version != "" || available {
+			t.Fatalf("ClusterVersion = %q, %v, %v; want empty", version, available, err)
+		}
+	})
+}
+
+func TestImageRegistryRemoved(t *testing.T) {
+	config := func(state string) []byte {
+		return []byte(`{"apiVersion":"imageregistry.operator.openshift.io/v1","kind":"Config","metadata":{"name":"cluster"},"spec":{"managementState":"` + state + `","replicas":1}}`)
+	}
+
+	t.Run("removed", func(t *testing.T) {
+		s := newShim(t)
+		s.stdout(t, config("Removed"))
+		if got, err := s.oc.ImageRegistryRemoved(context.Background()); err != nil || !got {
+			t.Fatalf("ImageRegistryRemoved = %v, %v; want true", got, err)
+		}
+		s.wantArgv(t, "get configs.imageregistry.operator.openshift.io cluster -o json")
+	})
+
+	t.Run("managed", func(t *testing.T) {
+		s := newShim(t)
+		s.stdout(t, config("Managed"))
+		if got, err := s.oc.ImageRegistryRemoved(context.Background()); err != nil || got {
+			t.Fatalf("ImageRegistryRemoved = %v, %v; want false", got, err)
+		}
+	})
+}
+
+func TestDefaultStorageClass(t *testing.T) {
+	t.Run("one annotated class", func(t *testing.T) {
+		s := newShim(t)
+		s.fixture(t, "storageclasses.json")
+		if got, err := s.oc.DefaultStorageClass(context.Background()); err != nil || got != "nfs-csi" {
+			t.Fatalf("DefaultStorageClass = %q, %v; want nfs-csi", got, err)
+		}
+		s.wantArgv(t, "get storageclasses -o json")
+	})
+
+	t.Run("none annotated", func(t *testing.T) {
+		s := newShim(t)
+		s.stdout(t, bytes.ReplaceAll(readFixture(t, "storageclasses.json"), []byte(`is-default-class": "true"`), []byte(`is-default-class": "false"`)))
+		if got, err := s.oc.DefaultStorageClass(context.Background()); err != nil || got != "" {
+			t.Fatalf("DefaultStorageClass = %q, %v; want empty", got, err)
+		}
+	})
 }

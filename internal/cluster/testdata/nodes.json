@@ -91,13 +91,12 @@
         "creationTimestamp": "2026-12-05T10:13:05Z",
         "labels": {
           "kubernetes.io/arch": "amd64",
-          "kubernetes.io/hostname": "lab-master1",
+          "kubernetes.io/hostname": "lab-worker1",
           "kubernetes.io/os": "linux",
-          "node-role.kubernetes.io/control-plane": "",
-          "node-role.kubernetes.io/master": "",
+          "node-role.kubernetes.io/worker": "",
           "node.openshift.io/os_id": "scos"
         },
-        "name": "lab-master1",
+        "name": "lab-worker1",
         "resourceVersion": "41301",
         "uid": "7c2b6385-e490-4f51-0a23-8e9f0a1b2c3d"
       },
@@ -105,22 +104,23 @@
         "taints": [
           {
             "effect": "NoSchedule",
-            "key": "node-role.kubernetes.io/master"
+            "key": "node.kubernetes.io/not-ready"
           },
           {
             "effect": "NoSchedule",
-            "key": "node.kubernetes.io/not-ready"
+            "key": "node.kubernetes.io/unschedulable"
           }
-        ]
+        ],
+        "unschedulable": true
       },
       "status": {
         "addresses": [
           {
-            "address": "192.168.227.102",
+            "address": "192.168.227.111",
             "type": "InternalIP"
           },
           {
-            "address": "lab-master1",
+            "address": "lab-worker1",
             "type": "Hostname"
           }
         ],

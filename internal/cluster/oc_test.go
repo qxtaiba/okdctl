@@ -138,7 +138,7 @@ func TestOC_GetJSON(t *testing.T) {
 		if err := s.oc.GetJSON(context.Background(), &nodes, "nodes"); err != nil {
 			t.Fatalf("GetJSON: %v", err)
 		}
-		if len(nodes.Items) != 2 || nodes.Items[1].Metadata.Name != "lab-master1" {
+		if len(nodes.Items) != 2 || nodes.Items[1].Metadata.Name != "lab-worker1" {
 			t.Errorf("items = %+v; want the two fixture nodes", nodes.Items)
 		}
 		s.wantArgv(t, "get nodes -o json")

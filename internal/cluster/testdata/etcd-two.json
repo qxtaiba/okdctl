@@ -1,0 +1,65 @@
+{
+  "apiVersion": "operator.openshift.io/v1",
+  "kind": "Etcd",
+  "metadata": {
+    "creationTimestamp": "2026-12-05T10:18:40Z",
+    "generation": 3,
+    "name": "cluster",
+    "resourceVersion": "52240",
+    "uid": "8d3c7496-f5a1-4062-1b34-9f0a1b2c3d4e"
+  },
+  "spec": {
+    "controlPlaneHardwareSpeed": "Standard",
+    "logLevel": "Normal",
+    "managementState": "Managed",
+    "operatorLogLevel": "Normal"
+  },
+  "status": {
+    "conditions": [
+      {
+        "lastTransitionTime": "2026-12-05T12:05:51Z",
+        "message": "2 members are available",
+        "reason": "EtcdQuorate",
+        "status": "True",
+        "type": "EtcdMembersAvailable"
+      },
+      {
+        "lastTransitionTime": "2026-12-05T10:21:14Z",
+        "message": "No unhealthy members found",
+        "reason": "AsExpected",
+        "status": "False",
+        "type": "EtcdMembersDegraded"
+      },
+      {
+        "lastTransitionTime": "2026-12-05T10:21:14Z",
+        "message": "No unstarted etcd members found",
+        "reason": "AsExpected",
+        "status": "False",
+        "type": "EtcdMembersProgressing"
+      },
+      {
+        "lastTransitionTime": "2026-12-05T10:19:02Z",
+        "message": "3 nodes are active; 3 nodes are at revision 7",
+        "reason": "AsExpected",
+        "status": "False",
+        "type": "NodeInstallerProgressing"
+      },
+      {
+        "lastTransitionTime": "2026-12-05T10:19:02Z",
+        "message": "3 nodes are active; 3 nodes are at revision 7",
+        "reason": "AsExpected",
+        "status": "True",
+        "type": "StaticPodsAvailable"
+      },
+      {
+        "lastTransitionTime": "2026-12-05T10:18:41Z",
+        "reason": "AsExpected",
+        "status": "False",
+        "type": "EtcdEndpointsDegraded"
+      }
+    ],
+    "latestAvailableRevision": 7,
+    "observedGeneration": 3,
+    "readyReplicas": 0
+  }
+}
