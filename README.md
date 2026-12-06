@@ -13,7 +13,7 @@ okdctl installs a cluster with the OKD agent-based installer through a
 direct Proxmox VE driver. `okdctl up` runs from a macOS or Linux machine
 that reaches the Proxmox API and the cluster network; it needs no bastion.
 The first install against real hardware is still pending, so treat the
-install path as new.
+install and Day 2 paths as new.
 
 ### Before the install
 
@@ -69,6 +69,64 @@ names and addresses, VIPs, networking (CIDRs, gateway, VLAN, DNS, NTP),
 release, pull secret, SSH key, extra manifests) is refused; change it back
 or destroy the cluster.
 
+### Day 2
+
+The file is the desired state: edit `okdctl.yaml` and `okdctl apply`
+reconciles the VMs and the nodes with it. Every command here reads the
+record `up` wrote and refuses a workspace without one.
+
+1. `okdctl apply --dry-run` prints the plan as a table of every node with
+   its spec, what Proxmox and Kubernetes hold and the actions, then the
+   step list, and changes nothing. A worker added to the file is `create,
+   join`; a changed CPU or memory is `reconfigure` then `power-cycle`; a
+   disk grown in the file is `grow`; a VM carrying the cluster's tag that
+   the file no longer describes is `unmanaged` until `--prune` names it.
+   Any other difference (name, MAC, bridge, VLAN, machine type, firmware,
+   CPU type, a disk's storage, a disk smaller than the VM's) is refused by
+   field and nothing runs. It exits 0 when the cluster matches, 7 when
+   actions are pending and 2 when a row is refused.
+2. `okdctl apply` runs the plan: the non-disruptive steps first
+   (reconfigure, grow, eject), then the join batch, then the disruptive
+   ones one node at a time: every prune, then the worker power cycles,
+   then the masters', each master gated on etcd before and after. A power
+   cycle or a prune drains the node first and needs `--yes`; without it
+   the plan prints and exits 7. `--prune` removes every unmanaged tagged
+   VM and `--prune=<name>` that one; write the `=` form, a space-separated
+   name is not read. A node cordoned by hand is uncordoned by `apply`,
+   because cordon is not in the configuration. While the cluster API does
+   not answer, a row that needs it (create, join, prune, power cycle,
+   eject) is refused and only reconfigure and grow run. An interrupted
+   run resumes at the first step not yet done.
+3. `okdctl node add` raises `workers.count` by `--count` (default 1),
+   saves the file and applies: the new workers boot one join ISO built
+   with `oc adm node-image create` and their CSRs are approved by
+   identity. The join ISO carries a cluster token that lasts 48 hours and
+   is detached and deleted once the nodes join.
+4. `okdctl node remove <name>` drops the worker from the file, pinning the
+   others under `nodes:` so their names and addresses stay, and applies
+   with `--prune=<name>`: cordon, drain, delete the Node, delete the VM. A
+   master cannot be removed.
+5. `okdctl node resize <name|masters|workers>` sets `--cpu`,
+   `--memory-mib` and `--disk n=size_gib` (repeatable) on one node or on a
+   role's defaults and applies: CPU and memory are queued on the VM and
+   take effect at the power cycle, a disk grows live on Proxmox (the
+   filesystem inside does not grow yet).
+6. `okdctl status` shows the record, whether the API answers, the cluster
+   version, every node against Proxmox and Kubernetes, the operators not
+   yet settled, the pending CSRs and the gaps an install leaves (image
+   registry Removed, no default StorageClass). It is read-only; `--output
+   json` prints the same fields as one object.
+7. `okdctl destroy --yes --confirm-cluster <name>` stops and deletes every
+   VM carrying the cluster's tag, deletes its ISO volumes and removes
+   `cluster/`, the record last and only once Proxmox shows no tagged VM.
+   `handoff/`, `backups/`, `bin/` and `okdctl.log` stay. Both flags are
+   required (exit 64 without them) and the name must match `cluster.name`
+   (exit 2 otherwise). `--dry-run` lists what would go.
+
+The node verbs edit and save the file first, also with `--dry-run`, and
+pass `--yes` and `--dry-run` through; their exit codes are `apply`'s, plus
+64 for a bad `--count` or a resize with no size flag.
+
 `okdctl releases list` and `okdctl releases show` browse the OKD release
 catalogue.
 
@@ -112,13 +170,16 @@ Go version and toolchain come from `go.mod`.
 - `internal/proxmox` is the Proxmox VE driver behind the `Driver`
   interface, with the preflight `doctor` and `up` run.
 - `internal/agent` drives the agent installer: the rendered inputs, the
-  pinned tools, the ISO, the rendezvous API and the supervised `wait-for`.
-- `internal/cluster` runs the pinned `oc` for CSR approval and the health
-  reads.
+  pinned tools, the ISO, the join ISO, the rendezvous API and the
+  supervised `wait-for`.
+- `internal/cluster` runs the pinned `oc` for CSR approval, the health and
+  status reads, the node verbs (cordon, drain, delete, power off) and the
+  etcd gate.
 - `internal/handoff` applies the operator's `handoff/` directories after
   the install.
-- `internal/engine` runs `up` over the step engine and observes the
-  workspace and the Proxmox cluster.
+- `internal/engine` observes the workspace, the Proxmox cluster and the
+  nodes, plans `apply` from the difference and runs `up`, `apply` and
+  `destroy` over the step engine; `status` renders its observation.
 - `internal/steps` is the step engine and its progress reporter.
 - `internal/tui` is the wizard framework, its steps and the terminal
   styling.
