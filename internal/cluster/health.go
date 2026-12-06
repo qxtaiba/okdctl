@@ -14,20 +14,34 @@ const (
 )
 
 type condition struct {
-	Type   string `json:"type"`
-	Status string `json:"status"`
+	Type    string `json:"type"`
+	Status  string `json:"status"`
+	Message string `json:"message"`
+}
+
+func (c condition) describe() string {
+	switch {
+	case c.Message != "":
+		return c.Message
+	case c.Status == "":
+		return "condition missing"
+	default:
+		return "status " + c.Status
+	}
 }
 
 type conditions []condition
 
-func (cs conditions) status(typ string) string {
+func (cs conditions) find(typ string) condition {
 	for _, c := range cs {
 		if c.Type == typ {
-			return c.Status
+			return c
 		}
 	}
-	return ""
+	return condition{}
 }
+
+func (cs conditions) status(typ string) string { return cs.find(typ).Status }
 
 func (cs conditions) settled() bool {
 	return cs.status("Available") == statusTrue && cs.status("Progressing") == statusFalse &&
@@ -38,8 +52,8 @@ func (cs conditions) unsettled() bool {
 	return cs.status("Available") != statusTrue || cs.status("Degraded") == statusTrue || cs.status("Progressing") == statusTrue
 }
 
-// object is the slice of a pod, node, ClusterOperator or ClusterVersion the
-// health readers consume.
+// object is the slice of a pod, ClusterOperator or Etcd the health readers
+// consume.
 type object struct {
 	Metadata struct {
 		Name string `json:"name"`
@@ -83,13 +97,63 @@ func (c *OC) BootstrapComplete(ctx context.Context) (bool, error) {
 	return cm.Data.Status == "complete", nil
 }
 
+// ClusterVersion reads clusterversion/version's desired version and whether it
+// is Available; one not created yet is empty and unavailable.
+func (c *OC) ClusterVersion(ctx context.Context) (version string, available bool, err error) {
+	var cv struct {
+		Status struct {
+			Desired struct {
+				Version string `json:"version"`
+			} `json:"desired"`
+			Conditions conditions `json:"conditions"`
+		} `json:"status"`
+	}
+	if err := c.GetJSON(ctx, &cv, "clusterversion", "version", "--ignore-not-found"); err != nil {
+		return "", false, fmt.Errorf("read clusterversion: %w", err)
+	}
+	return cv.Status.Desired.Version, cv.Status.Conditions.status("Available") == statusTrue, nil
+}
+
 // ClusterVersionAvailable reports whether clusterversion/version is Available.
 func (c *OC) ClusterVersionAvailable(ctx context.Context) (bool, error) {
-	var cv object
-	if err := c.GetJSON(ctx, &cv, "clusterversion", "version", "--ignore-not-found"); err != nil {
-		return false, fmt.Errorf("read clusterversion: %w", err)
+	_, available, err := c.ClusterVersion(ctx)
+	return available, err
+}
+
+// ImageRegistryRemoved reports whether the image registry operator's config
+// has managementState Removed.
+func (c *OC) ImageRegistryRemoved(ctx context.Context) (bool, error) {
+	var cfg struct {
+		Spec struct {
+			ManagementState string `json:"managementState"`
+		} `json:"spec"`
 	}
-	return cv.Status.Conditions.status("Available") == statusTrue, nil
+	if err := c.GetJSON(ctx, &cfg, "configs.imageregistry.operator.openshift.io", "cluster"); err != nil {
+		return false, fmt.Errorf("read imageregistry config: %w", err)
+	}
+	return cfg.Spec.ManagementState == "Removed", nil
+}
+
+// DefaultStorageClass names the StorageClass annotated as the default, or ""
+// when none is.
+func (c *OC) DefaultStorageClass(ctx context.Context) (string, error) {
+	var scs struct {
+		Items []struct {
+			Metadata struct {
+				Name        string            `json:"name"`
+				Annotations map[string]string `json:"annotations"`
+			} `json:"metadata"`
+		} `json:"items"`
+	}
+	if err := c.GetJSON(ctx, &scs, "storageclasses"); err != nil {
+		return "", fmt.Errorf("list storageclasses: %w", err)
+	}
+	for _, sc := range scs.Items {
+		if sc.Metadata.Annotations["storageclass.kubernetes.io/is-default-class"] == "true" {
+			return sc.Metadata.Name, nil
+		}
+	}
+	return "", nil
 }
 
 // UnsettledOperators names the ClusterOperators that are not Available, or
@@ -120,14 +184,14 @@ func (c *OC) OperatorSettled(ctx context.Context, name string) (bool, error) {
 
 // NodesNotReady names the nodes whose Ready condition is not True.
 func (c *OC) NodesNotReady(ctx context.Context) ([]string, error) {
-	var nodes list
-	if err := c.GetJSON(ctx, &nodes, "nodes"); err != nil {
-		return nil, fmt.Errorf("list nodes: %w", err)
+	nodes, err := c.Nodes(ctx)
+	if err != nil {
+		return nil, err
 	}
 	var names []string
-	for _, n := range nodes.Items {
-		if n.Status.Conditions.status("Ready") != statusTrue {
-			names = append(names, n.Metadata.Name)
+	for _, n := range nodes {
+		if !n.Ready {
+			names = append(names, n.Name)
 		}
 	}
 	return names, nil
