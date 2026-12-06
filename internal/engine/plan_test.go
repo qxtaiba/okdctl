@@ -181,6 +181,16 @@ func TestPlan_Rows(t *testing.T) {
 			row:   worker, kinds: []ActionKind{ActCreate, ActJoin}, text: "create, join",
 		},
 		{
+			name: "spec without vm but a lingering node refused",
+			setup: func(t *testing.T, f *planFixture) {
+				vmid := f.spec(t, worker).VMID
+				f.obs.VMs = slices.DeleteFunc(f.obs.VMs, func(vm proxmox.VMSummary) bool { return vm.VMID == vmid })
+				delete(f.obs.Configs, vmid)
+			},
+			row: worker, kinds: []ActionKind{ActRefuse},
+			refusal: "minimal-worker0: node minimal-worker0 exists without its vm; delete the node or run okdctl node replace (slice 5)",
+		},
+		{
 			name: "cores diff reconfigures and power-cycles",
 			setup: func(t *testing.T, f *planFixture) {
 				f.edit(t, worker, func(c *proxmox.VMConfig) { c.Cores = 1 })
