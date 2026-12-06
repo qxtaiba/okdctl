@@ -97,7 +97,7 @@ jobs:
       # renovate: datasource=github-releases depName=okd-project/okd
       OKD_RELEASE: 4.22.0-okd-scos.10
       # renovate: datasource=github-releases depName=nmstate/nmstate
-      NMSTATE_VERSION: v2.2.55
+      NMSTATE_VERSION: v2.2.64
       # Version updates must also review the release asset digest; it mirrors
       # nmstateSums in internal/agent/tools.go.
       NMSTATECTL_SHA256: a0aaa72e9fd1c9df35a875339268cbe8acafdf269cfbca2b7a4897ba4033aa69
