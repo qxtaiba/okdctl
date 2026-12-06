@@ -162,14 +162,16 @@ type cycleLeg int
 const (
 	fullCycle cycleLeg = iota
 	startLeg
+	readyLeg
 	uncordonLeg
 	cycleDone
 )
 
 // leg reads the VM and its Node: a stopped VM needs the start leg alone (its
-// pods died with it, so a drain would only wait out its timeout), a running
-// VM with nothing queued whose Node is Ready needs the uncordon when cordoned
-// and nothing when schedulable, and anything else the full cycle.
+// pods died with it, so a drain would only wait out its timeout); a running
+// VM with nothing queued whose Node is cordoned needs the ready wait while it
+// boots and the uncordon once Ready, and nothing when schedulable and Ready;
+// anything else, a schedulable NotReady node included, the full cycle.
 func (r *rolling) leg(ctx context.Context, name string, ref proxmox.VMRef) (cycleLeg, error) {
 	status, err := r.d.Driver.Status(ctx, ref)
 	if err != nil {
@@ -187,12 +189,16 @@ func (r *rolling) leg(ctx context.Context, name string, ref proxmox.VMRef) (cycl
 		return fullCycle, err
 	}
 	switch {
-	case len(queued) > 0 || node == nil || !node.Ready:
+	case len(queued) > 0 || node == nil:
 		return fullCycle, nil
-	case node.Unschedulable:
+	case node.Ready && node.Unschedulable:
 		return uncordonLeg, nil
-	default:
+	case node.Ready:
 		return cycleDone, nil
+	case node.Unschedulable:
+		return readyLeg, nil
+	default:
+		return fullCycle, nil
 	}
 }
 
@@ -202,9 +208,9 @@ func (r *rolling) cycled(ctx context.Context, name string, ref proxmox.VMRef) (b
 }
 
 // powerCycle resumes where the last run stopped: the full cycle drains the
-// node and shuts it down from inside, the start leg boots the stopped VM and
-// waits for the Node Ready, the uncordon leg reopens it; a master passes the
-// etcd gate before a full cycle and after every leg.
+// node and shuts it down from inside, the start leg boots the stopped VM, the
+// ready leg waits for the Node Ready, the uncordon leg reopens it; a master
+// passes the etcd gate before a full cycle and after every leg.
 func (r *rolling) powerCycle(ctx context.Context, name string, ref proxmox.VMRef, master bool, progress steps.Progress) error {
 	leg, err := r.leg(ctx, name, ref)
 	if err != nil {
@@ -223,6 +229,11 @@ func (r *rolling) powerCycle(ctx context.Context, name string, ref proxmox.VMRef
 		fallthrough
 	case startLeg:
 		if err := r.boot(ctx, name, ref, progress); err != nil {
+			return err
+		}
+		fallthrough
+	case readyLeg:
+		if err := poll(ctx, r.poll.readyEvery, r.poll.readyBudget, progress, "node "+name, r.ready(name)); err != nil {
 			return err
 		}
 		fallthrough
@@ -253,10 +264,7 @@ func (r *rolling) shutDown(ctx context.Context, name string, ref proxmox.VMRef, 
 func (r *rolling) boot(ctx context.Context, name string, ref proxmox.VMRef, progress steps.Progress) error {
 	progress("start " + name)
 	task, err := r.d.Driver.Start(ctx, ref)
-	if err := await(ctx, r.d.Driver, "start "+name, task, err); err != nil {
-		return err
-	}
-	return poll(ctx, r.poll.readyEvery, r.poll.readyBudget, progress, "node "+name, r.ready(name))
+	return await(ctx, r.d.Driver, "start "+name, task, err)
 }
 
 func (r *rolling) drain(ctx context.Context, name string, progress steps.Progress) error {

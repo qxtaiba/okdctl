@@ -88,11 +88,12 @@ exit 0
 `
 
 type recorder struct {
-	mu        sync.Mutex
-	started   []string
-	finished  []steps.StepResult
-	progress  map[string][]string
-	onStarted func(id string)
+	mu         sync.Mutex
+	started    []string
+	finished   []steps.StepResult
+	progress   map[string][]string
+	onStarted  func(id string)
+	onProgress func(id, line string)
 }
 
 func (r *recorder) StepStarted(id steps.StepID, _ string) {
@@ -108,6 +109,9 @@ func (r *recorder) StepProgress(id steps.StepID, line string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.progress[string(id)] = append(r.progress[string(id)], line)
+	if r.onProgress != nil {
+		r.onProgress(string(id), line)
+	}
 }
 
 func (r *recorder) StepFinished(res *steps.StepResult) {

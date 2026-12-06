@@ -94,8 +94,8 @@ func (a *Action) label() string {
 		return "unmanaged (--prune to remove)"
 	case a.Kind == ActGrow && strings.HasPrefix(a.Detail, "disk "+rootDiskSlot+" "):
 		return "grow (" + rootGrowNote + ")"
-	case a.Kind == ActPowerCycle && a.Detail == uncordonOnly:
-		return "power-cycle (" + uncordonOnly + ")"
+	case a.Kind == ActPowerCycle && !a.Disruptive && a.Detail != "":
+		return "power-cycle (" + a.Detail + ")"
 	}
 	return string(a.Kind)
 }
