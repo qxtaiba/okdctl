@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spf13/pflag"
+
 	"github.com/qxtaiba/okdctl/internal/cluster"
 	"github.com/qxtaiba/okdctl/internal/config"
 	"github.com/qxtaiba/okdctl/internal/credentials"
@@ -60,6 +62,8 @@ func newCmdHarness(t *testing.T) *cmdHarness {
 		cfgFile = "okdctl.yaml"
 		applyDryRun, applyYes, applyPrune = false, false, ""
 		destroyDryRun, destroyYes, destroyConfirm = false, false, ""
+		nodeDryRun, nodeYes, nodeCount, nodeCPU, nodeMemoryMiB, nodeDisks = false, false, 1, 0, 0, nil
+		nodeResizeCmd.Flags().VisitAll(func(f *pflag.Flag) { f.Changed = false })
 		statusOutput = tui.FormatText
 		logQuiet, logVerbose, noColor, noMotion = prevQuiet, prevVerbose, prevNoColor, prevNoMotion
 		loggingConfigured, startLogged, startBookendMutates = false, false, false

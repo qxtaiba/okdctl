@@ -63,29 +63,36 @@ var (
 )
 
 func runApplyCmd(cmd *cobra.Command, _ []string) error {
+	return planAndApply(cmd, engine.ApplyOptions{Prune: applyPrune}, applyYes, applyDryRun)
+}
+
+// planAndApply is the one path apply and the node verbs share: plan, print
+// the table, then stop for a dry run or an empty plan, else gate and run
+// under the project lock.
+func planAndApply(cmd *cobra.Command, opts engine.ApplyOptions, yes, dryRun bool) error {
 	deps, err := engineDeps(cmd)
 	if err != nil {
 		return err
 	}
-	plan, err := runPlanApply(cmd.Context(), deps, engine.ApplyOptions{Prune: applyPrune})
+	plan, err := runPlanApply(cmd.Context(), deps, opts)
 	if err != nil {
 		return err
 	}
 	w := cmd.OutOrStdout()
-	if err := printApplyPlan(w, plan, applyDryRun); err != nil {
+	if err := printApplyPlan(w, plan, dryRun); err != nil {
 		return err
 	}
-	if applyDryRun {
+	if dryRun {
 		return dryRunVerdict(plan)
 	}
 	if plan.Empty() {
 		return nil
 	}
-	if err := applyGate(plan, applyYes); err != nil {
+	if err := applyGate(plan, yes); err != nil {
 		return err
 	}
-	return withProjectLock(deps.Root, cmdNameApply, func() error {
-		result, err := runApply(cmd.Context(), plan, applyYes)
+	return withProjectLock(deps.Root, cmd.Name(), func() error {
+		result, err := runApply(cmd.Context(), plan, yes)
 		if err != nil {
 			return err
 		}
