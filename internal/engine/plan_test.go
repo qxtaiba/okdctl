@@ -106,11 +106,11 @@ func (f *planFixture) nodeGone(name string) {
 	f.obs.Nodes = slices.DeleteFunc(f.obs.Nodes, func(n cluster.Node) bool { return n.Name == name })
 }
 
-func (f *planFixture) node(t *testing.T, name string, fn func(*cluster.Node)) {
+func (f *planFixture) workerNode(t *testing.T, fn func(*cluster.Node)) {
 	t.Helper()
-	i := slices.IndexFunc(f.obs.Nodes, func(n cluster.Node) bool { return n.Name == name })
+	i := slices.IndexFunc(f.obs.Nodes, func(n cluster.Node) bool { return n.Name == "minimal-worker0" })
 	if i < 0 {
-		t.Fatalf("no Node %s", name)
+		t.Fatal("no worker Node")
 	}
 	fn(&f.obs.Nodes[i])
 }
@@ -310,7 +310,7 @@ func TestPlan_Rows(t *testing.T) {
 		{
 			name: "node not ready reports",
 			setup: func(t *testing.T, f *planFixture) {
-				f.node(t, worker, func(n *cluster.Node) { n.Ready = false })
+				f.workerNode(t, func(n *cluster.Node) { n.Ready = false })
 			},
 			row: worker, kinds: []ActionKind{ActReport}, detail: map[ActionKind]string{ActReport: notReadyNote},
 		},
@@ -320,9 +320,27 @@ func TestPlan_Rows(t *testing.T) {
 			row:   worker, kinds: []ActionKind{ActReport}, detail: map[ActionKind]string{ActReport: notReadyNote},
 		},
 		{
+			name: "cordoned ready node uncordons without disruption",
+			setup: func(t *testing.T, f *planFixture) {
+				f.workerNode(t, func(n *cluster.Node) { n.Unschedulable = true })
+			},
+			row: worker, kinds: []ActionKind{ActPowerCycle}, detail: map[ActionKind]string{ActPowerCycle: "uncordon only"},
+			text: "power-cycle (uncordon only)",
+		},
+		{
+			name: "cordoned node with a cores diff cycles once",
+			setup: func(t *testing.T, f *planFixture) {
+				f.workerNode(t, func(n *cluster.Node) { n.Unschedulable = true })
+				f.edit(t, worker, func(c *proxmox.VMConfig) { c.Cores = 1 })
+			},
+			row: worker, kinds: []ActionKind{ActReconfigure, ActPowerCycle},
+			detail:     map[ActionKind]string{ActPowerCycle: "drain first"},
+			disruption: "minimal-worker0 power-cycle (drain first)",
+		},
+		{
 			name: "node not ready beside another action does not report",
 			setup: func(t *testing.T, f *planFixture) {
-				f.node(t, worker, func(n *cluster.Node) { n.Ready = false })
+				f.workerNode(t, func(n *cluster.Node) { n.Ready = false })
 				f.workerDisk(t, "scsi1", 120)
 			},
 			row: worker, kinds: []ActionKind{ActGrow},
@@ -345,8 +363,8 @@ func TestPlan_Rows(t *testing.T) {
 			if tc.text != "" && r.ActionText() != tc.text {
 				t.Errorf("ActionText = %q; want %q", r.ActionText(), tc.text)
 			}
-			if tc.disruption == "" && len(p.Disruptions) != 0 {
-				t.Errorf("Disruptions = %q; want none", p.Disruptions)
+			if tc.disruption == "" && (len(p.Disruptions) != 0 || p.Disruptive()) {
+				t.Errorf("Disruptions = %q, Disruptive = %v; want none", p.Disruptions, p.Disruptive())
 			}
 			if tc.disruption != "" && !slices.Equal(p.Disruptions, []string{tc.disruption}) {
 				t.Errorf("Disruptions = %q; want %q", p.Disruptions, tc.disruption)

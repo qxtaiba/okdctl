@@ -225,12 +225,16 @@ func TestApply_PowerCycleWorker(t *testing.T) {
 		h := newHarness(t)
 		h.synced(t)
 		n := &h.workers(t, 1)[0]
-		vm := h.existing(t, n)
-		vm.Spec.Cores = 1
+		h.existing(t, n)
 		h.fixture(t, "nodes", cordonedNodeList(n.Name, masterNames...))
 		p := h.plan(t)
-		vm.Spec.Cores = 2
-		res, err := Apply(context.Background(), p, true)
+		if row := rowNamed(t, p, n.Name); !slices.Equal(kinds(row), []ActionKind{ActPowerCycle}) || p.Disruptive() {
+			t.Fatalf("kinds = %v, Disruptive = %v; want the uncordon-only cycle", kinds(row), p.Disruptive())
+		}
+		if want := []string{"ensure-tools", "power-cycle:" + n.Name, "hook:" + n.Name}; !slices.Equal(stepIDs(p.Steps())[1:], want) {
+			t.Fatalf("Steps = %q; want preflight then %q", stepIDs(p.Steps()), want)
+		}
+		res, err := Apply(context.Background(), p, false)
 		if err != nil {
 			t.Fatalf("Apply: %v", err)
 		}
