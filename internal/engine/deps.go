@@ -31,11 +31,15 @@ type Deps struct {
 }
 
 // Observation is what Observe found: the cluster record, the VMs carrying its
-// infra-ID tag, whether the installed cluster's API answers and whether the
-// install media is gone from the VMs, the ISO storage and the workspace.
+// infra-ID tag with their configs and queued changes by VMID, the Kubernetes
+// Nodes when the installed cluster's API answers and whether the install
+// media is gone from the VMs, the ISO storage and the workspace.
 type Observation struct {
 	Record        *model.Record
 	VMs           []proxmox.VMSummary
+	Configs       map[int]proxmox.VMConfig
+	Pending       map[int][]proxmox.Pending
+	Nodes         []cluster.Node
 	ClusterUp     bool
 	MediaDetached bool
 }

@@ -141,18 +141,14 @@ func (m *media) deleteVolumes(ctx context.Context, progress steps.Progress) erro
 	return nil
 }
 
-// detached reports whether the local ISO is gone, no VM carries a CD-ROM and
-// no host lists the volume.
-func (m *media) detached(ctx context.Context, vms []proxmox.VMSummary) (bool, error) {
+// detached reports whether the local ISO is gone, no VM config carries a
+// CD-ROM and no host lists the volume.
+func (m *media) detached(ctx context.Context, configs map[int]proxmox.VMConfig) (bool, error) {
 	if present(m.path()) {
 		return false, nil
 	}
-	for i := range vms {
-		cfg, err := m.driver.VMConfig(ctx, vms[i].VMRef)
-		if err != nil {
-			return false, fmt.Errorf("read config of %s: %w", vms[i].Name, err)
-		}
-		if cfg.CDROM != "" {
+	for vmid := range configs {
+		if configs[vmid].CDROM != "" {
 			return false, nil
 		}
 	}

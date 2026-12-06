@@ -446,7 +446,11 @@ func (st *upState) mediaDetached(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return st.media().detached(ctx, vms)
+	configs, _, err := vmConfigs(ctx, st.d.Driver, vms)
+	if err != nil {
+		return false, err
+	}
+	return st.media().detached(ctx, configs)
 }
 
 func (st *upState) detachMedia(ctx context.Context, progress steps.Progress) error {
