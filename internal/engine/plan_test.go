@@ -362,6 +362,14 @@ func TestPlan_Rows(t *testing.T) {
 			text: "power-cycle (uncordon only)",
 		},
 		{
+			name: "cordoned node not ready waits for ready then uncordons",
+			setup: func(t *testing.T, f *planFixture) {
+				f.workerNode(t, func(n *cluster.Node) { n.Ready, n.Unschedulable = false, true })
+			},
+			row: worker, kinds: []ActionKind{ActPowerCycle}, detail: map[ActionKind]string{ActPowerCycle: "wait for ready, then uncordon"},
+			text: "power-cycle (wait for ready, then uncordon)",
+		},
+		{
 			name: "cordoned node with a cores diff cycles once",
 			setup: func(t *testing.T, f *planFixture) {
 				f.workerNode(t, func(n *cluster.Node) { n.Unschedulable = true })

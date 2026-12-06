@@ -175,6 +175,12 @@ func cordonedNodeList(cordoned string, ready ...string) string {
 	return strings.Replace(nodeList(append(ready, cordoned)...), item, item+`"spec":{"unschedulable":true},`, 1)
 }
 
+// bootingNodeList lists the ready nodes plus one cordoned node still NotReady.
+func bootingNodeList(booting string, ready ...string) string {
+	item := `{"metadata":{"name":"` + booting + `"},"spec":{"unschedulable":true},"status":{"conditions":[{"type":"Ready","status":"False"}]}}`
+	return strings.TrimSuffix(nodeList(ready...), "]}") + "," + item + "]}"
+}
+
 func assertArgvLacks(t *testing.T, lines []string, subs ...string) {
 	t.Helper()
 	for _, sub := range subs {
@@ -245,6 +251,40 @@ func TestApply_PowerCycleWorker(t *testing.T) {
 			t.Errorf("calls = %q, status = %s; want %q and running", h.fake.Calls, vm.Status, want)
 		}
 		if want := []string{"start " + n.Name, "uncordon " + n.Name}; !slices.Equal(h.rep.progress["power-cycle:"+n.Name], want) {
+			t.Errorf("progress = %q; want %q", h.rep.progress["power-cycle:"+n.Name], want)
+		}
+	})
+
+	t.Run("resumes a booting cordoned node at the ready wait", func(t *testing.T) {
+		h := newHarness(t)
+		h.synced(t)
+		n := &h.workers(t, 1)[0]
+		h.existing(t, n)
+		h.fixture(t, "nodes", bootingNodeList(n.Name, masterNames...))
+		p := h.plan(t)
+		row := rowNamed(t, p, n.Name)
+		if !slices.Equal(kinds(row), []ActionKind{ActPowerCycle}) || p.Disruptive() || action(t, row, ActPowerCycle).Detail != waitReady {
+			t.Fatalf("kinds = %v, Disruptive = %v, detail = %q; want the non-disruptive ready wait", kinds(row), p.Disruptive(), action(t, row, ActPowerCycle).Detail)
+		}
+		h.rep.onProgress = func(id, line string) {
+			if id == "power-cycle:"+n.Name && line == "node "+n.Name+" not ready" {
+				h.fixture(t, "nodes", cordonedNodeList(n.Name, masterNames...))
+			}
+		}
+		res, err := Apply(context.Background(), p, false)
+		if err != nil {
+			t.Fatalf("Apply: %v", err)
+		}
+		if want := []string{"ensure-tools", "power-cycle:" + n.Name}; !slices.Equal(res.Executed, want) {
+			t.Errorf("Executed = %q; want %q", res.Executed, want)
+		}
+		lines := h.argvLines(t)
+		assertArgvLacks(t, lines, " adm cordon ", " adm drain ", " debug node/")
+		assertArgvOrder(t, lines, " adm uncordon "+n.Name)
+		if len(h.fake.Calls) != 0 {
+			t.Errorf("calls = %q; want none", h.fake.Calls)
+		}
+		if want := []string{"node " + n.Name + " not ready", "uncordon " + n.Name}; !slices.Equal(h.rep.progress["power-cycle:"+n.Name], want) {
 			t.Errorf("progress = %q; want %q", h.rep.progress["power-cycle:"+n.Name], want)
 		}
 	})
