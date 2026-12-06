@@ -51,6 +51,10 @@ func TestHighestTrafficCommandsCarryExamples(t *testing.T) {
 		"okdctl",
 		"okdctl init",
 		"okdctl doctor",
+		"okdctl up",
+		"okdctl apply",
+		"okdctl destroy",
+		"okdctl status",
 		"okdctl releases list",
 		"okdctl config validate",
 	}

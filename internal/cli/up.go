@@ -56,7 +56,7 @@ var (
 )
 
 func runUpCmd(cmd *cobra.Command, _ []string) error {
-	deps, err := upDeps(cmd)
+	deps, err := engineDeps(cmd)
 	if err != nil {
 		return err
 	}
@@ -76,7 +76,7 @@ func runUpCmd(cmd *cobra.Command, _ []string) error {
 	})
 }
 
-func upDeps(cmd *cobra.Command) (*engine.Deps, error) {
+func engineDeps(cmd *cobra.Command) (*engine.Deps, error) {
 	cfg, err := loadConfig(cfgFile)
 	if err != nil {
 		return nil, err
@@ -111,7 +111,7 @@ func printPlan(w io.Writer, plan *engine.Plan) error {
 			strconv.Itoa(n.CPU), strconv.Itoa(n.MemoryMiB) + " MiB",
 		})
 	}
-	if err := printTable(w, []string{"NODE", "ROLE", "VMID", "MAC", "ADDRESS", "HOST", "CPU", "MEMORY"}, rows); err != nil {
+	if err := printTable(w, []string{colNode, colRole, "VMID", "MAC", "ADDRESS", "HOST", "CPU", "MEMORY"}, rows); err != nil {
 		return err
 	}
 	if _, err := fmt.Fprintln(w, "\nSTEPS"); err != nil {

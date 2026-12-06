@@ -33,7 +33,7 @@ var runLogSink io.Writer
 
 // defaultLogSinkCmds lists commands that tee logs to <workspace>/okdctl.log by
 // default; matching walks the parent chain.
-var defaultLogSinkCmds = []string{cmdNameInit, cmdNameUp}
+var defaultLogSinkCmds = []string{cmdNameInit, cmdNameUp, cmdNameApply, cmdNameDestroy, cmdNameNode}
 
 func wantsDefaultLogSink(cmd *cobra.Command) bool {
 	for c := cmd; c != nil; c = c.Parent() {
