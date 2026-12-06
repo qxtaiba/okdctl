@@ -66,39 +66,44 @@ func ReadStatus(ctx context.Context, d *Deps) (*Status, error) {
 	return s, nil
 }
 
+// readCluster types a failed read as a ClusterError naming it, so the cli
+// exits 4 as status promises when the API answered but a read did not.
 func (s *Status) readCluster(ctx context.Context, oc *cluster.OC) error {
-	reads := []func(context.Context) error{
-		func(ctx context.Context) error {
+	reads := []struct {
+		what string
+		read func(context.Context) error
+	}{
+		{"clusterversion", func(ctx context.Context) error {
 			var err error
 			s.ClusterVersion, s.ClusterVersionAvailable, err = oc.ClusterVersion(ctx)
 			return err
-		},
-		func(ctx context.Context) error {
+		}},
+		{"unsettled operators", func(ctx context.Context) error {
 			var err error
 			s.UnsettledOperators, err = oc.UnsettledOperators(ctx)
 			return err
-		},
-		func(ctx context.Context) error {
+		}},
+		{"pending csrs", func(ctx context.Context) error {
 			csrs, err := oc.PendingCSRs(ctx)
 			for i := range csrs {
 				s.PendingCSRs = append(s.PendingCSRs, csrs[i].Name)
 			}
 			return err
-		},
-		func(ctx context.Context) error {
+		}},
+		{"image registry", func(ctx context.Context) error {
 			var err error
 			s.ImageRegistryRemoved, err = oc.ImageRegistryRemoved(ctx)
 			return err
-		},
-		func(ctx context.Context) error {
+		}},
+		{"default storageclass", func(ctx context.Context) error {
 			var err error
 			s.DefaultStorageClass, err = oc.DefaultStorageClass(ctx)
 			return err
-		},
+		}},
 	}
-	for _, read := range reads {
-		if err := probed(ctx, read); err != nil {
-			return err
+	for _, r := range reads {
+		if err := probed(ctx, r.read); err != nil {
+			return &errtypes.ClusterError{Msg: "read " + r.what + ": " + err.Error(), Err: err}
 		}
 	}
 	return nil
