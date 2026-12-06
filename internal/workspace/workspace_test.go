@@ -24,6 +24,8 @@ func TestLayoutContract(t *testing.T) {
 		{"StateFilePath", workspace.StateFilePath, "/proj/cluster/.openshift_install_state.json"},
 		{"ISOPath", workspace.ISOPath, "/proj/cluster/agent.x86_64.iso"},
 		{"ExtraManifestsDir", workspace.ExtraManifestsDir, "/proj/cluster/openshift"},
+		{"JoinDir", workspace.JoinDir, "/proj/cluster/join"},
+		{"JoinConfigPath", workspace.JoinConfigPath, "/proj/cluster/join/nodes-config.yaml"},
 		{"HandoffManifestsDir", workspace.HandoffManifestsDir, "/proj/handoff/manifests"},
 		{"HandoffSecretsDir", workspace.HandoffSecretsDir, "/proj/handoff/secrets"},
 		{"BackupsDir", workspace.BackupsDir, "/proj/backups"},

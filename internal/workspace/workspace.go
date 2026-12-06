@@ -77,6 +77,16 @@ func ExtraManifestsDir(root string) string {
 	return filepath.Join(ClusterDir(root), "openshift")
 }
 
+// JoinDir returns <root>/cluster/join, where the add-nodes inputs and ISO live.
+func JoinDir(root string) string {
+	return filepath.Join(ClusterDir(root), "join")
+}
+
+// JoinConfigPath returns the nodes-config.yaml openshift-install's add-nodes reads.
+func JoinConfigPath(root string) string {
+	return filepath.Join(JoinDir(root), "nodes-config.yaml")
+}
+
 // HandoffManifestsDir returns the operator-provided manifests directory.
 func HandoffManifestsDir(root string) string {
 	return filepath.Join(root, HandoffDirName, "manifests")
