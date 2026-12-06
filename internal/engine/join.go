@@ -27,25 +27,31 @@ const joinISOMaxAge = 24 * time.Hour
 
 func joinPrefix(infraID string) string { return "okd-" + infraID + "-join-" }
 
-// joinBatch is the nodes one apply run adds through a single node-image ISO.
+// joinBatch is the nodes one apply run adds through a single node-image ISO;
+// vmsExist says the plan found every one of them created already, so there
+// is nothing to build or upload.
 type joinBatch struct {
 	*applyState
-	nodes  []model.NodeSpec
-	name   string
-	config []byte
+	nodes    []model.NodeSpec
+	name     string
+	config   []byte
+	vmsExist bool
 }
 
-func (st *applyState) join(nodes []model.NodeSpec) *joinBatch {
+func (st *applyState) join(nodes []model.NodeSpec, vmsExist bool) *joinBatch {
 	names := make([]string, len(nodes))
 	for i := range nodes {
 		names[i] = nodes[i].Name
 	}
-	return &joinBatch{applyState: st, nodes: nodes, name: agent.JoinISOName(st.inv.InfraID, names)}
+	return &joinBatch{applyState: st, nodes: nodes, name: agent.JoinISOName(st.inv.InfraID, names), vmsExist: vmsExist}
 }
 
 func (j *joinBatch) steps() []steps.StepDef {
 	return []steps.StepDef{
-		{ID: "render-join", Name: "Render the join inputs", Exec: j.render},
+		{
+			ID: "render-join", Name: "Render the join inputs", Exec: j.render,
+			SkipWhen: func() bool { return j.vmsExist }, SkipReason: "vms already exist",
+		},
 		{ID: "build-join-iso", Name: "Build the join ISO", AlreadyDone: j.isoUsable, Exec: j.buildISO},
 		{ID: "upload-join-iso", Name: "Upload the join ISO to Proxmox", AlreadyDone: j.isoUploaded, Exec: j.uploadISO},
 		{ID: "create-vms", Name: "Create the VMs", AlreadyDone: j.vmsCreated, Exec: j.createVMs},
@@ -80,10 +86,13 @@ func (j *joinBatch) render(_ context.Context, progress steps.Progress) error {
 	return nil
 }
 
-// isoUsable is the local ISO younger than 24 h, or of any age once every
-// batch VM exists: the VMs boot that image and a rebuild would swap it under
-// them.
+// isoUsable is every batch VM existing, whatever the local file, or else a
+// local ISO younger than 24 h: the VMs boot the volume they were created
+// with and a rebuild would swap it under them.
 func (j *joinBatch) isoUsable(ctx context.Context) (bool, error) {
+	if have, err := j.haveVMs(ctx, j.nodes); err != nil || have {
+		return have, err
+	}
 	fi, err := os.Stat(j.path())
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
@@ -91,10 +100,7 @@ func (j *joinBatch) isoUsable(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("stat join iso: %w", err)
 	}
-	if j.d.now().Sub(fi.ModTime()) < joinISOMaxAge {
-		return true, nil
-	}
-	return j.haveVMs(ctx, j.nodes)
+	return j.d.now().Sub(fi.ModTime()) < joinISOMaxAge, nil
 }
 
 // buildISO clears the join directory on failure so the next run renders and
@@ -114,7 +120,12 @@ func (j *joinBatch) buildISO(ctx context.Context, progress steps.Progress) error
 	return nil
 }
 
-func (j *joinBatch) isoUploaded(ctx context.Context) (bool, error) { return j.media().uploaded(ctx) }
+func (j *joinBatch) isoUploaded(ctx context.Context) (bool, error) {
+	if have, err := j.haveVMs(ctx, j.nodes); err != nil || have {
+		return have, err
+	}
+	return j.media().uploaded(ctx)
+}
 
 func (j *joinBatch) uploadISO(ctx context.Context, progress steps.Progress) error {
 	return j.media().upload(ctx, progress)
