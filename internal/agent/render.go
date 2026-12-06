@@ -93,7 +93,7 @@ type agentConfig struct {
 
 type agentHost struct {
 	Hostname        string          `json:"hostname"`
-	Role            string          `json:"role"`
+	Role            string          `json:"role,omitempty"`
 	Interfaces      []hostInterface `json:"interfaces"`
 	RootDeviceHints rootDeviceHints `json:"rootDeviceHints"`
 	NetworkConfig   nmstate         `json:"networkConfig"`
