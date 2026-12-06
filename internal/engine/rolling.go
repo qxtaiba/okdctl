@@ -157,32 +157,90 @@ func (r *rolling) cycleSteps(row *PlanRow) []steps.StepDef {
 	}, name)
 }
 
-// cycled is a VM with nothing queued whose Node is Ready and schedulable: a
-// cold boot or a hot-plug already applied the change.
-func (r *rolling) cycled(ctx context.Context, name string, ref proxmox.VMRef) (bool, error) {
+// cycleLeg is where an interrupted cycle left the node, in execution order.
+type cycleLeg int
+
+const (
+	fullCycle cycleLeg = iota
+	startLeg
+	uncordonLeg
+	cycleDone
+)
+
+// leg reads the VM and its Node: a stopped VM needs the start leg alone (its
+// pods died with it, so a drain would only wait out its timeout), a running
+// VM with nothing queued whose Node is Ready needs the uncordon when cordoned
+// and nothing when schedulable, and anything else the full cycle.
+func (r *rolling) leg(ctx context.Context, name string, ref proxmox.VMRef) (cycleLeg, error) {
+	status, err := r.d.Driver.Status(ctx, ref)
+	if err != nil {
+		return fullCycle, fmt.Errorf("read status of %s: %w", name, err)
+	}
+	if status.Status == vmStopped {
+		return startLeg, nil
+	}
 	queued, err := r.d.Driver.VMPending(ctx, ref)
 	if err != nil {
-		return false, fmt.Errorf("read pending changes of %s: %w", name, err)
-	}
-	if len(queued) > 0 {
-		return false, nil
+		return fullCycle, fmt.Errorf("read pending changes of %s: %w", name, err)
 	}
 	node, err := r.node(ctx, name)
 	if err != nil {
-		return false, err
+		return fullCycle, err
 	}
-	return node != nil && node.Ready && !node.Unschedulable, nil
+	switch {
+	case len(queued) > 0 || node == nil || !node.Ready:
+		return fullCycle, nil
+	case node.Unschedulable:
+		return uncordonLeg, nil
+	default:
+		return cycleDone, nil
+	}
 }
 
-// powerCycle drains the node, shuts it down from inside, waits for Proxmox
-// to see it stopped, starts it and waits for the Node Ready; a master passes
-// the etcd gate before and after.
+func (r *rolling) cycled(ctx context.Context, name string, ref proxmox.VMRef) (bool, error) {
+	leg, err := r.leg(ctx, name, ref)
+	return leg == cycleDone, err
+}
+
+// powerCycle resumes where the last run stopped: the full cycle drains the
+// node and shuts it down from inside, the start leg boots the stopped VM and
+// waits for the Node Ready, the uncordon leg reopens it; a master passes the
+// etcd gate before a full cycle and after every leg.
 func (r *rolling) powerCycle(ctx context.Context, name string, ref proxmox.VMRef, master bool, progress steps.Progress) error {
-	if master {
-		if err := r.etcdGate(ctx, progress); err != nil {
+	leg, err := r.leg(ctx, name, ref)
+	if err != nil {
+		return err
+	}
+	switch leg {
+	case fullCycle:
+		if master {
+			if err := r.etcdGate(ctx, progress); err != nil {
+				return err
+			}
+		}
+		if err := r.shutDown(ctx, name, ref, progress); err != nil {
 			return err
 		}
+		fallthrough
+	case startLeg:
+		if err := r.boot(ctx, name, ref, progress); err != nil {
+			return err
+		}
+		fallthrough
+	case uncordonLeg:
+		progress("uncordon " + name)
+		if err := r.oc.Uncordon(ctx, name); err != nil {
+			return err
+		}
+	case cycleDone:
 	}
+	if master {
+		return r.etcdGate(ctx, progress)
+	}
+	return nil
+}
+
+func (r *rolling) shutDown(ctx context.Context, name string, ref proxmox.VMRef, progress steps.Progress) error {
 	if err := r.drain(ctx, name, progress); err != nil {
 		return err
 	}
@@ -190,25 +248,16 @@ func (r *rolling) powerCycle(ctx context.Context, name string, ref proxmox.VMRef
 	if err := r.oc.Poweroff(ctx, name); err != nil {
 		return err
 	}
-	if err := poll(ctx, r.poll.stopEvery, r.poll.stopBudget, progress, "vm "+name, r.stopped(name, ref)); err != nil {
-		return err
-	}
+	return poll(ctx, r.poll.stopEvery, r.poll.stopBudget, progress, "vm "+name, r.stopped(name, ref))
+}
+
+func (r *rolling) boot(ctx context.Context, name string, ref proxmox.VMRef, progress steps.Progress) error {
 	progress("start " + name)
 	task, err := r.d.Driver.Start(ctx, ref)
 	if err := await(ctx, r.d.Driver, "start "+name, task, err); err != nil {
 		return err
 	}
-	if err := poll(ctx, r.poll.readyEvery, r.poll.readyBudget, progress, "node "+name, r.ready(name)); err != nil {
-		return err
-	}
-	progress("uncordon " + name)
-	if err := r.oc.Uncordon(ctx, name); err != nil {
-		return err
-	}
-	if master {
-		return r.etcdGate(ctx, progress)
-	}
-	return nil
+	return poll(ctx, r.poll.readyEvery, r.poll.readyBudget, progress, "node "+name, r.ready(name))
 }
 
 func (r *rolling) drain(ctx context.Context, name string, progress steps.Progress) error {
