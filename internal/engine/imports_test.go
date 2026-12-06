@@ -52,6 +52,7 @@ func TestImportRules(t *testing.T) {
 		}
 	}
 	requires := map[string][]string{
+		"cli":     {"engine"},
 		"engine":  {"agent", "cluster", "proxmox", "steps"},
 		"handoff": {"cluster"},
 	}
