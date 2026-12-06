@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/qxtaiba/okdctl/internal/agent"
 	"github.com/qxtaiba/okdctl/internal/cluster"
 	"github.com/qxtaiba/okdctl/internal/config"
 	"github.com/qxtaiba/okdctl/internal/errtypes"
@@ -637,6 +639,55 @@ func TestPlanApply_InSyncIsEmpty(t *testing.T) {
 	}
 	if p.st == nil || p.st.record == nil || len(p.st.inv.Nodes) != 3 || p.st.d == nil {
 		t.Errorf("state = %+v; want record, inventory and deps", p.st)
+	}
+}
+
+func TestPlanApply_RestoresMissingOC(t *testing.T) {
+	h := newHarness(t)
+	h.synced(t)
+	oc := filepath.Join(workspace.BinDir(h.root), "oc")
+	d := h.deps()
+	restored := 0
+	d.EnsureTools = func(_ context.Context, tools *agent.Tools, progress func(string)) error {
+		restored++
+		shim(t, tools.Path("oc"), strings.ReplaceAll(ocShim, "RELEASE", h.cfg.Distribution.Version))
+		progress("tool oc: downloading openshift-client")
+		return nil
+	}
+
+	if err := os.Remove(oc); err != nil {
+		t.Fatal(err)
+	}
+	p, err := PlanApply(context.Background(), d, ApplyOptions{})
+	if err != nil {
+		t.Fatalf("PlanApply: %v", err)
+	}
+	if !p.ClusterUp || !p.Empty() || restored != 1 || !exists(oc) {
+		t.Errorf("ClusterUp = %v, Empty = %v, restored = %d, oc present = %v; want the tools pinned before the api probe", p.ClusterUp, p.Empty(), restored, exists(oc))
+	}
+	if got := h.rep.progress["ensure-tools"]; !slices.Contains(got, "tool oc: downloading openshift-client") {
+		t.Errorf("ensure-tools progress = %q; want Ensure's line", got)
+	}
+
+	if err := os.Remove(oc); err != nil {
+		t.Fatal(err)
+	}
+	s, err := ReadStatus(context.Background(), d)
+	if err != nil {
+		t.Fatalf("ReadStatus: %v", err)
+	}
+	if !s.APIReachable || restored != 2 || !exists(oc) {
+		t.Errorf("APIReachable = %v, restored = %d, oc present = %v; want status to pin the tools too", s.APIReachable, restored, exists(oc))
+	}
+
+	if err := os.Remove(workspace.KubeconfigPath(h.root)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PlanApply(context.Background(), d, ApplyOptions{}); err != nil {
+		t.Fatalf("PlanApply without a kubeconfig: %v", err)
+	}
+	if restored != 2 {
+		t.Errorf("restored = %d; want no Ensure without a kubeconfig", restored)
 	}
 }
 

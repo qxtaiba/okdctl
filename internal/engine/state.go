@@ -73,7 +73,7 @@ func (b *baseState) runPreflight(ctx context.Context, progress steps.Progress, t
 }
 
 func (b *baseState) ensureTools(ctx context.Context, progress steps.Progress) error {
-	return b.tools.Ensure(ctx, progress)
+	return b.d.ensureTools(ctx, b.tools, progress)
 }
 
 func (b *baseState) haveVMs(ctx context.Context, nodes []model.NodeSpec) (bool, error) {

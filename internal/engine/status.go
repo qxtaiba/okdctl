@@ -32,6 +32,9 @@ type Status struct {
 // oc; with the API down the oc-derived fields stay zero; with it up every
 // read must answer.
 func ReadStatus(ctx context.Context, d *Deps) (*Status, error) {
+	if err := restoreTools(ctx, d); err != nil {
+		return nil, err
+	}
 	obs, err := Observe(ctx, d)
 	if err != nil {
 		return nil, err

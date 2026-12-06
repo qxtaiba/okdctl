@@ -114,6 +114,9 @@ func (p *ApplyPlan) anyAction(match func(*Action) bool) bool {
 // nothing; it refuses a workspace without a record or recorded for another
 // cluster.
 func PlanApply(ctx context.Context, d *Deps, opts ApplyOptions) (*ApplyPlan, error) {
+	if err := restoreTools(ctx, d); err != nil {
+		return nil, err
+	}
 	obs, err := Observe(ctx, d)
 	if err != nil {
 		return nil, err
