@@ -28,6 +28,8 @@ type Deps struct {
 	Now      func() time.Time
 	// Supervise stands in for agent.Supervise when nil; tests stub it.
 	Supervise func(context.Context, *agent.SuperviseDeps, agent.Phase) error
+	// EnsureTools stands in for (*agent.Tools).Ensure when nil; tests stub it.
+	EnsureTools func(context.Context, *agent.Tools, func(string)) error
 }
 
 // Observation is what Observe found: the cluster record, the VMs carrying its
@@ -87,4 +89,11 @@ func (d *Deps) supervise(ctx context.Context, sd *agent.SuperviseDeps, phase age
 		return d.Supervise(ctx, sd, phase)
 	}
 	return agent.Supervise(ctx, sd, phase)
+}
+
+func (d *Deps) ensureTools(ctx context.Context, tools *agent.Tools, progress func(string)) error {
+	if d.EnsureTools != nil {
+		return d.EnsureTools(ctx, tools, progress)
+	}
+	return tools.Ensure(ctx, progress)
 }

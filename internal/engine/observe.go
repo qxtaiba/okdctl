@@ -89,6 +89,25 @@ func taggedVMs(vms []proxmox.VMSummary, tag string) []proxmox.VMSummary {
 	})
 }
 
+// restoreTools pins the tools before Observe probes an installed cluster
+// through oc, since bin/ is gitignored and per-OS and a workspace moved to
+// another host would otherwise read as "cluster api unreachable"; Ensure's
+// lines reach the Reporter under the ensure-tools step.
+func restoreTools(ctx context.Context, d *Deps) error {
+	if !present(workspace.KubeconfigPath(d.Root)) {
+		return nil
+	}
+	progress := func(line string) {
+		if d.Reporter != nil {
+			d.Reporter.StepProgress("ensure-tools", line)
+		}
+	}
+	if err := d.ensureTools(ctx, d.tools(), progress); err != nil {
+		return fmt.Errorf("ensure tools: %w", err)
+	}
+	return nil
+}
+
 // clusterUp answers false without running oc when the kubeconfig or the oc
 // binary is absent, and false when the API does not answer in time.
 func clusterUp(ctx context.Context, d *Deps, tools *agent.Tools) bool {
