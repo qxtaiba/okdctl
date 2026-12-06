@@ -7,11 +7,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 
 	"github.com/qxtaiba/okdctl/internal/agent"
-	"github.com/qxtaiba/okdctl/internal/cluster"
-	"github.com/qxtaiba/okdctl/internal/config"
 	"github.com/qxtaiba/okdctl/internal/errtypes"
 	"github.com/qxtaiba/okdctl/internal/handoff"
 	"github.com/qxtaiba/okdctl/internal/model"
@@ -22,20 +19,13 @@ import (
 
 const vmRunning = "running"
 
-// upState is what the fourteen steps share: the gate's observation, the
-// inventory (preview until write-record names the infra-ID), the pinned tools
-// and the oc client over them.
+// upState is what the fourteen steps share beyond baseState: the gate's
+// record, the inputs once loaded and the result; the inventory is the preview
+// until write-record names the infra-ID.
 type upState struct {
-	d      *Deps
-	cfg    *config.Config
-	root   string
-	px     *config.ProxmoxConfig
+	baseState
 	record *model.Record
-	inv    model.Inventory
-	tools  *agent.Tools
-	oc     *cluster.OC
 	inputs *model.Inputs
-	poll   pollTimings
 	result Result
 }
 
@@ -61,7 +51,7 @@ func UpPlan(ctx context.Context, d *Deps) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
-	findings, err := st.findings(ctx)
+	findings, err := st.findings(ctx, st.tag(), st.isoBytes())
 	if err != nil {
 		return Plan{}, err
 	}
@@ -94,11 +84,7 @@ func newUpState(ctx context.Context, d *Deps) (*upState, error) {
 	if err != nil {
 		return nil, &errtypes.ConfigError{Msg: "build node model: " + err.Error(), Err: err}
 	}
-	tools := d.tools()
-	return &upState{
-		d: d, cfg: d.Cfg, root: d.Root, px: &d.Cfg.Provider.Proxmox, record: obs.Record,
-		inv: inv, tools: tools, oc: d.oc(tools), poll: defaultPoll,
-	}, nil
+	return &upState{baseState: newBaseState(d, &inv), record: obs.Record}, nil
 }
 
 func (st *upState) steps() []steps.StepDef {
@@ -134,44 +120,10 @@ func (st *upState) media() *media { return newMedia(st.d, &st.inv) }
 
 func (st *upState) isoExists() bool { return present(workspace.ISOPath(st.root)) }
 
-func (st *upState) taggedVMs(ctx context.Context) ([]proxmox.VMSummary, error) {
-	vms, err := st.d.Driver.ListVMs(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("list vms: %w", err)
-	}
-	return taggedVMs(vms, st.inv.InfraID), nil
-}
-
-func (st *upState) findings(ctx context.Context) ([]proxmox.Finding, error) {
-	var isoBytes int64
-	if fi, err := os.Stat(workspace.ISOPath(st.root)); err == nil {
-		isoBytes = fi.Size()
-	}
-	in := proxmox.PreflightInputFor(&st.inv, st.cfg, st.tag(), isoBytes)
-	return proxmox.Preflight(ctx, st.d.Driver, st.d.Probe, in)
-}
+func (st *upState) isoBytes() int64 { return fileSize(workspace.ISOPath(st.root)) }
 
 func (st *upState) preflight(ctx context.Context, progress steps.Progress) error {
-	findings, err := st.findings(ctx)
-	if err != nil {
-		return err
-	}
-	failing := 0
-	for i := range findings {
-		f := &findings[i]
-		progress(fmt.Sprintf("check %s %s: %s", f.Check, f.Severity, f.Message))
-		if f.Severity == proxmox.SeverityFail {
-			failing++
-		}
-	}
-	switch failing {
-	case 0:
-		return nil
-	case 1:
-		return &errtypes.ConfigError{Msg: "preflight: 1 failing check"}
-	default:
-		return &errtypes.ConfigError{Msg: fmt.Sprintf("preflight: %d failing checks", failing)}
-	}
+	return st.runPreflight(ctx, progress, st.tag(), st.isoBytes())
 }
 
 func (st *upState) recordExists(context.Context) (bool, error) { return st.record != nil, nil }
@@ -206,10 +158,6 @@ func (st *upState) writeRecord(_ context.Context, progress steps.Progress) error
 	st.record, st.inv, st.inputs = rec, inv, inputs
 	progress("infra-id " + infraID)
 	return nil
-}
-
-func (st *upState) ensureTools(ctx context.Context, progress steps.Progress) error {
-	return st.tools.Ensure(ctx, progress)
 }
 
 func (st *upState) loadInputs() (*model.Inputs, error) {
@@ -301,84 +249,20 @@ func (st *upState) uploadISO(ctx context.Context, progress steps.Progress) error
 }
 
 func (st *upState) vmsCreated(ctx context.Context) (bool, error) {
-	vms, err := st.taggedVMs(ctx)
-	if err != nil {
-		return false, err
-	}
-	for i := range st.inv.Nodes {
-		if slices.IndexFunc(vms, byVMID(st.inv.Nodes[i].VMID)) < 0 {
-			return false, nil
-		}
-	}
-	return true, nil
-}
-
-func byVMID(vmid int) func(proxmox.VMSummary) bool {
-	return func(vm proxmox.VMSummary) bool { return vm.VMID == vmid }
+	return st.haveVMs(ctx, st.inv.Nodes)
 }
 
 func (st *upState) createVMs(ctx context.Context, progress steps.Progress) error {
-	volID := st.media().volID
-	for i := range st.inv.Nodes {
-		n := &st.inv.Nodes[i]
-		progress(fmt.Sprintf("create %s (vmid %d) on %s", n.Name, n.VMID, n.Host))
-		task, err := st.d.Driver.CreateVM(ctx, n.Host, vmSpec(n, st.px, st.inv.InfraID, volID))
-		if err := await(ctx, st.d.Driver, "create "+n.Name, task, err); err != nil {
-			return err
-		}
-	}
-	return nil
+	return st.createVMsFor(ctx, st.inv.Nodes, st.media().volID, progress)
 }
 
 func (st *upState) vmsRunning(ctx context.Context) (bool, error) {
-	vms, err := st.taggedVMs(ctx)
-	if err != nil {
-		return false, err
-	}
-	for i := range st.inv.Nodes {
-		j := slices.IndexFunc(vms, byVMID(st.inv.Nodes[i].VMID))
-		if j < 0 || vms[j].Status != vmRunning {
-			return false, nil
-		}
-	}
-	return true, nil
+	return st.runningVMs(ctx, st.inv.Nodes)
 }
 
 func (st *upState) startVMs(ctx context.Context, progress steps.Progress) error {
-	vms, err := st.taggedVMs(ctx)
-	if err != nil {
-		return err
-	}
-	for i := range st.inv.Nodes {
-		n := &st.inv.Nodes[i]
-		j := slices.IndexFunc(vms, byVMID(n.VMID))
-		if j < 0 {
-			return fmt.Errorf("start %s: vmid %d carries no %s tag", n.Name, n.VMID, st.inv.InfraID)
-		}
-		if vms[j].Status == vmRunning {
-			continue
-		}
-		progress("start " + n.Name)
-		task, err := st.d.Driver.Start(ctx, vms[j].VMRef)
-		if err := await(ctx, st.d.Driver, "start "+n.Name, task, err); err != nil {
-			return err
-		}
-	}
-	return nil
+	return st.startVMsFor(ctx, st.inv.Nodes, progress)
 }
-
-// clusterSays runs an oc read, answering false when the kubeconfig is absent
-// or the API does not answer, so a step before the cluster exists runs.
-func (st *upState) clusterSays(ctx context.Context, read func(context.Context) (bool, error)) (bool, error) {
-	if !present(st.oc.Kubeconfig) {
-		return false, nil
-	}
-	ctx, cancel := context.WithTimeout(ctx, clusterProbeTimeout)
-	defer cancel()
-	return answered(read(ctx)), nil
-}
-
-func answered(ok bool, err error) bool { return err == nil && ok }
 
 func (st *upState) bootstrapComplete(ctx context.Context) (bool, error) {
 	return st.clusterSays(ctx, st.oc.BootstrapComplete)
@@ -428,17 +312,7 @@ func (st *upState) approveCSRs(ctx context.Context) error {
 	if err != nil || running {
 		return err
 	}
-	pending, err := st.oc.PendingCSRs(ctx)
-	if err != nil {
-		return err
-	}
-	var names []string
-	for i := range pending {
-		if cluster.Expected(&st.inv, &pending[i]) {
-			names = append(names, pending[i].Name)
-		}
-	}
-	return st.oc.Approve(ctx, names...)
+	return st.approveExpected(ctx, &st.inv)
 }
 
 func (st *upState) mediaDetached(ctx context.Context) (bool, error) {

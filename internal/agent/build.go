@@ -47,7 +47,7 @@ func BuildISO(ctx context.Context, root string, tools *Tools, progress func(stri
 	if err := LockDown(root); err != nil {
 		return ISOInfo{}, err
 	}
-	return StatISO(ctx, root)
+	return StatISO(ctx, workspace.ISOPath(root))
 }
 
 // LockDown chmods every regular file under the cluster directory to 0600 and
@@ -80,12 +80,8 @@ func LockDown(root string) error {
 	return nil
 }
 
-// StatISO returns the size and sha256 of the ISO already in the cluster directory.
-func StatISO(ctx context.Context, root string) (ISOInfo, error) {
-	return statISOAt(ctx, workspace.ISOPath(root))
-}
-
-func statISOAt(ctx context.Context, path string) (ISOInfo, error) {
+// StatISO returns the size and sha256 of the ISO at path.
+func StatISO(ctx context.Context, path string) (ISOInfo, error) {
 	fi, err := os.Stat(path)
 	if err != nil {
 		return ISOInfo{}, fmt.Errorf("stat iso: %w", err)

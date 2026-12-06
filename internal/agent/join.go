@@ -107,5 +107,5 @@ func BuildJoinISO(ctx context.Context, root string, tools *Tools, kubeconfig, pu
 	if err := LockDown(root); err != nil {
 		return ISOInfo{}, err
 	}
-	return statISOAt(ctx, path)
+	return StatISO(ctx, path)
 }

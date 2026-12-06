@@ -118,13 +118,13 @@ func TestISOName(t *testing.T) {
 
 func TestStatISO(t *testing.T) {
 	root := newClusterRoot(t)
-	if _, err := StatISO(context.Background(), root); err == nil {
+	if _, err := StatISO(context.Background(), workspace.ISOPath(root)); err == nil {
 		t.Fatal("StatISO on a missing iso: want error")
 	}
 	if err := os.WriteFile(workspace.ISOPath(root), []byte(isoContent), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	info, err := StatISO(context.Background(), root)
+	info, err := StatISO(context.Background(), workspace.ISOPath(root))
 	if err != nil {
 		t.Fatalf("StatISO: %v", err)
 	}
