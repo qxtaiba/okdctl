@@ -39,9 +39,10 @@ func Apply(ctx context.Context, plan *ApplyPlan, yes bool) (*ApplyResult, error)
 
 // Steps lists the plan's steps in execution order: the preflight and the
 // tools, each node's reconfigure, grow and eject, the join batch, then the
-// prunes and power cycles one node at a time with the hook after each; a dry
-// run prints the IDs. With a batch in the plan the ejects leave the join
-// media to detach-join-media, since the batch's VMs may still boot from it.
+// prunes and power cycles one node at a time with the hook before each after
+// the first; a dry run prints the IDs. With a batch in the plan the ejects
+// leave the join media to detach-join-media, since the batch's VMs may still
+// boot from it.
 func (p *ApplyPlan) Steps() []steps.StepDef {
 	st := p.st
 	join := st.join(p.nodesWith(ActJoin), len(p.nodesWith(ActCreate)) == 0)
@@ -77,6 +78,10 @@ func (p *ApplyPlan) nodesWith(kind ActionKind) []model.NodeSpec {
 
 func hasKind(r *PlanRow, kind ActionKind) bool {
 	return slices.ContainsFunc(r.Actions, func(a Action) bool { return a.Kind == kind })
+}
+
+func disruptive(r *PlanRow, kind ActionKind) bool {
+	return slices.ContainsFunc(r.Actions, func(a Action) bool { return a.Kind == kind && a.Disruptive })
 }
 
 // nodeStep is one existing VM the non-disruptive steps act on; clearMedia

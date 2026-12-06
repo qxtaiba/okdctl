@@ -22,7 +22,6 @@ const (
 	strayVMID   = 198
 	otherVMID   = 199
 	hookEmpty   = "hook command empty"
-	nodeUntouch = "node untouched"
 	etcdHealthy = `{"metadata":{"name":"cluster"},"status":{"conditions":[` +
 		`{"type":"EtcdMembersAvailable","status":"True","message":"3 members are available"},` +
 		`{"type":"EtcdMembersDegraded","status":"False"},{"type":"EtcdMembersProgressing","status":"False"}]}}`
@@ -132,8 +131,8 @@ func TestApply_PruneDrainsThenDeletes(t *testing.T) {
 	if h.fake.VMs[strayVMID] != nil || h.fake.VMs[otherVMID] == nil {
 		t.Errorf("vms = %v; want %d gone and %d kept", slices.Sorted(maps.Keys(h.fake.VMs)), strayVMID, otherVMID)
 	}
-	if got := h.rep.skipped(hookEmpty); !slices.Equal(got, []string{"hook:" + strayName}) {
-		t.Errorf("skipped = %q; want the hook", got)
+	if res := h.rep.result("hook:" + strayName); res != nil {
+		t.Errorf("hook step = %+v; want none for the first disruptive node", res)
 	}
 
 	if _, err := Apply(context.Background(), p, true); err != nil {
@@ -215,8 +214,8 @@ func TestApply_PowerCycleWorker(t *testing.T) {
 		if vm.Spec.Cores != 2 || len(vm.Pending) != 0 || vm.Status != vmRunning {
 			t.Errorf("vm = %+v; want 2 cores applied, nothing pending, running", vm)
 		}
-		if got := h.rep.skipped(hookEmpty); !slices.Equal(got, []string{"hook:" + n.Name}) {
-			t.Errorf("skipped = %q; want the hook", got)
+		if res := h.rep.result("hook:" + n.Name); res != nil {
+			t.Errorf("hook step = %+v; want none for the first disruptive node", res)
 		}
 	})
 
@@ -260,7 +259,7 @@ func TestApply_PowerCycleWorker(t *testing.T) {
 		if row := rowNamed(t, p, n.Name); !slices.Equal(kinds(row), []ActionKind{ActPowerCycle}) || p.Disruptive() {
 			t.Fatalf("kinds = %v, Disruptive = %v; want the uncordon-only cycle", kinds(row), p.Disruptive())
 		}
-		if want := []string{"ensure-tools", "power-cycle:" + n.Name, "hook:" + n.Name}; !slices.Equal(stepIDs(p.Steps())[1:], want) {
+		if want := []string{"ensure-tools", "power-cycle:" + n.Name}; !slices.Equal(stepIDs(p.Steps())[1:], want) {
 			t.Fatalf("Steps = %q; want preflight then %q", stepIDs(p.Steps()), want)
 		}
 		res, err := Apply(context.Background(), p, false)
@@ -325,39 +324,108 @@ func TestApply_MasterBehindEtcdGate(t *testing.T) {
 	}
 }
 
-func TestApply_HookAfterEachDisruptiveNode(t *testing.T) {
-	h := newHarness(t)
-	h.synced(t)
-	log := h.hookLog(t)
+// strayAndWorkers stages a prune of the stray VM plus a cores diff on count
+// workers, every node Ready, and returns the workers.
+func (h *harness) strayAndWorkers(t *testing.T, count int) []model.NodeSpec {
+	t.Helper()
 	h.unmanaged(t, strayVMID, strayName)
-	n := &h.workers(t, 1)[0]
-	h.existing(t, n).Spec.Cores = 1
-	h.fixture(t, "nodes", nodeList(append(slices.Clone(masterNames), n.Name, strayName)...))
-	p := h.planWith(t, ApplyOptions{Prune: pruneAll})
-	res, err := Apply(context.Background(), p, true)
-	if err != nil {
-		t.Fatalf("Apply: %v", err)
+	w := h.workers(t, count)
+	names := append(slices.Clone(masterNames), strayName)
+	for i := range w {
+		h.existing(t, &w[i]).Spec.Cores = 1
+		names = append(names, w[i].Name)
 	}
-	want := []string{"ensure-tools", "reconfigure:" + n.Name, "prune:" + strayName, "hook:" + strayName, "power-cycle:" + n.Name, "hook:" + n.Name}
-	if !slices.Equal(res.Executed, want) {
-		t.Errorf("Executed = %q; want %q", res.Executed, want)
-	}
-	if got := read(t, log); got != strayName+"\n"+n.Name+"\n" {
-		t.Errorf("hook log = %q", got)
-	}
+	h.fixture(t, "nodes", nodeList(names...))
+	return w
+}
 
-	if _, err := Apply(context.Background(), p, true); err != nil {
-		t.Fatalf("Apply again: %v", err)
-	}
-	if got := read(t, log); got != strayName+"\n"+n.Name+"\n" {
-		t.Errorf("hook log after the re-run = %q; want it unchanged", got)
-	}
-	if got := h.rep.skipped(nodeUntouch); !slices.Equal(got, []string{"hook:" + strayName, "hook:" + n.Name}) {
-		t.Errorf("skipped as untouched = %q", got)
-	}
-	if got := h.rep.skipped("already done"); !slices.Equal(got, []string{"reconfigure:" + n.Name, "prune:" + strayName, "power-cycle:" + n.Name}) {
-		t.Errorf("skipped as done = %q", got)
-	}
+func TestApply_HookBeforeEachNextNode(t *testing.T) {
+	t.Run("two nodes", func(t *testing.T) {
+		h := newHarness(t)
+		h.synced(t)
+		log := h.hookLog(t)
+		n := &h.strayAndWorkers(t, 1)[0]
+		p := h.planWith(t, ApplyOptions{Prune: pruneAll})
+		res, err := Apply(context.Background(), p, true)
+		if err != nil {
+			t.Fatalf("Apply: %v", err)
+		}
+		want := []string{"ensure-tools", "reconfigure:" + n.Name, "prune:" + strayName, "hook:" + n.Name, "power-cycle:" + n.Name}
+		if !slices.Equal(res.Executed, want) {
+			t.Errorf("Executed = %q; want %q", res.Executed, want)
+		}
+		if got := read(t, log); got != n.Name+"\n" {
+			t.Errorf("hook log = %q; want the second node alone", got)
+		}
+
+		if _, err := Apply(context.Background(), p, true); err != nil {
+			t.Fatalf("Apply again: %v", err)
+		}
+		if got := read(t, log); got != n.Name+"\n" {
+			t.Errorf("hook log after the re-run = %q; want it unchanged", got)
+		}
+		want = []string{"reconfigure:" + n.Name, "prune:" + strayName, "hook:" + n.Name, "power-cycle:" + n.Name}
+		if got := h.rep.skipped("already done"); !slices.Equal(got, want) {
+			t.Errorf("skipped as done = %q; want %q", got, want)
+		}
+	})
+
+	t.Run("three nodes", func(t *testing.T) {
+		h := newHarness(t)
+		h.synced(t)
+		log := h.hookLog(t)
+		w := h.strayAndWorkers(t, 2)
+		res, err := Apply(context.Background(), h.planWith(t, ApplyOptions{Prune: pruneAll}), true)
+		if err != nil {
+			t.Fatalf("Apply: %v", err)
+		}
+		want := []string{
+			"ensure-tools", "reconfigure:" + w[0].Name, "reconfigure:" + w[1].Name, "prune:" + strayName,
+			"hook:" + w[0].Name, "power-cycle:" + w[0].Name, "hook:" + w[1].Name, "power-cycle:" + w[1].Name,
+		}
+		if !slices.Equal(res.Executed, want) {
+			t.Errorf("Executed = %q; want %q", res.Executed, want)
+		}
+		if got := read(t, log); got != w[0].Name+"\n"+w[1].Name+"\n" {
+			t.Errorf("hook log = %q; want the two nodes after the first", got)
+		}
+	})
+
+	t.Run("a failed hook runs again before the next node", func(t *testing.T) {
+		h := newHarness(t)
+		h.synced(t)
+		log := h.hookLog(t)
+		ok := filepath.Join(h.root, "hook.ok")
+		h.cfg.Lifecycle.BeforeNextNode.Command += "; [ -f '" + ok + "' ] || exit 3"
+		n := &h.strayAndWorkers(t, 1)[0]
+		vm := h.fake.VMs[n.VMID]
+		p := h.planWith(t, ApplyOptions{Prune: pruneAll})
+		_, err := Apply(context.Background(), p, true)
+		if err == nil || !strings.Contains(err.Error(), "before_next_node hook for "+n.Name+": exit 3") {
+			t.Fatalf("Apply = %v; want the hook's exit 3", err)
+		}
+		if want := []string{"ensure-tools", "reconfigure:" + n.Name, "prune:" + strayName, "hook:" + n.Name}; !slices.Equal(h.rep.started, want) {
+			t.Errorf("started = %q; want %q", h.rep.started, want)
+		}
+		if len(vm.Pending) != 1 || vm.Status != vmRunning {
+			t.Fatalf("vm = %+v; want the change still queued on a running vm", vm)
+		}
+
+		write(t, ok, "")
+		res, err := Apply(context.Background(), p, true)
+		if err != nil {
+			t.Fatalf("Apply again: %v", err)
+		}
+		if want := []string{"ensure-tools", "hook:" + n.Name, "power-cycle:" + n.Name}; !slices.Equal(res.Executed, want) {
+			t.Errorf("Executed = %q; want %q", res.Executed, want)
+		}
+		if got := read(t, log); got != n.Name+"\n"+n.Name+"\n" {
+			t.Errorf("hook log = %q; want the hook run twice for %s", got, n.Name)
+		}
+		if vm.Spec.Cores != 2 || len(vm.Pending) != 0 || vm.Status != vmRunning {
+			t.Errorf("vm = %+v; want 2 cores applied, nothing pending, running", vm)
+		}
+	})
 }
 
 func TestApply_HookFailureStopsPlan(t *testing.T) {
@@ -368,17 +436,28 @@ func TestApply_HookFailureStopsPlan(t *testing.T) {
 	h.unmanaged(t, otherVMID, "other")
 	p := h.planWith(t, ApplyOptions{Prune: pruneAll})
 	_, err := Apply(context.Background(), p, true)
-	if err == nil || !strings.Contains(err.Error(), "before_next_node hook for "+strayName+": exit 3") {
+	if err == nil || !strings.Contains(err.Error(), "before_next_node hook for other: exit 3") {
 		t.Fatalf("Apply = %v; want the hook's exit 3", err)
 	}
-	if want := []string{"ensure-tools", "prune:" + strayName, "hook:" + strayName}; !slices.Equal(h.rep.started, want) {
+	if want := []string{"ensure-tools", "prune:" + strayName, "hook:other"}; !slices.Equal(h.rep.started, want) {
 		t.Errorf("started = %q; want %q", h.rep.started, want)
 	}
 	if h.fake.VMs[strayVMID] != nil || h.fake.VMs[otherVMID] == nil {
 		t.Errorf("vms = %v; want %d gone and %d untouched", slices.Sorted(maps.Keys(h.fake.VMs)), strayVMID, otherVMID)
 	}
-	if got := h.rep.progress["hook:"+strayName]; !slices.Contains(got, "hook says no") {
+	if got := h.rep.progress["hook:other"]; !slices.Contains(got, "hook says no") {
 		t.Errorf("hook progress = %q; want its stdout", got)
+	}
+
+	h.cfg.Lifecycle.BeforeNextNode.Command = ""
+	if _, err := Apply(context.Background(), p, true); err != nil {
+		t.Fatalf("Apply without a hook: %v", err)
+	}
+	if got := h.rep.skipped(hookEmpty); !slices.Equal(got, []string{"hook:other"}) {
+		t.Errorf("skipped = %q; want the hook before other", got)
+	}
+	if h.fake.VMs[otherVMID] != nil {
+		t.Error("other kept although its prune followed an empty hook")
 	}
 }
 
@@ -401,9 +480,9 @@ func TestApply_WorkersBeforeMasters(t *testing.T) {
 	want := []string{
 		"preflight", "ensure-tools",
 		"reconfigure:" + m[0].Name, "reconfigure:" + m[2].Name, "reconfigure:" + w[0].Name, "reconfigure:" + w[1].Name,
-		"prune:" + strayName, "hook:" + strayName,
-		"power-cycle:" + w[0].Name, "hook:" + w[0].Name, "power-cycle:" + w[1].Name, "hook:" + w[1].Name,
-		"power-cycle:" + m[0].Name, "hook:" + m[0].Name, "power-cycle:" + m[2].Name, "hook:" + m[2].Name,
+		"prune:" + strayName,
+		"hook:" + w[0].Name, "power-cycle:" + w[0].Name, "hook:" + w[1].Name, "power-cycle:" + w[1].Name,
+		"hook:" + m[0].Name, "power-cycle:" + m[0].Name, "hook:" + m[2].Name, "power-cycle:" + m[2].Name,
 	}
 	if got := stepIDs(p.Steps()); !slices.Equal(got, want) {
 		t.Errorf("Steps = %q\nwant %q", got, want)

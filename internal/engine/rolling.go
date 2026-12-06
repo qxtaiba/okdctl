@@ -17,54 +17,53 @@ import (
 const vmStopped = "stopped"
 
 // rolling is the disruptive tail of one apply run: every prune, then the
-// power cycles of the workers and then the masters, each followed by the
-// before_next_node hook when its step ran in this run.
+// power cycles of the workers and then the masters, the before_next_node
+// hook leading in to every disruptive step after the first.
 type rolling struct {
 	*applyState
-	ran map[string]bool
+	defs       []steps.StepDef
+	disruptive int
 }
 
 func (st *applyState) rolling(rows []PlanRow) []steps.StepDef {
-	r := &rolling{applyState: st, ran: map[string]bool{}}
-	var defs []steps.StepDef
+	r := &rolling{applyState: st}
 	for i := range rows {
 		if row := &rows[i]; row.Spec == nil && row.VM != nil && hasKind(row, ActPrune) {
-			defs = append(defs, r.pruneSteps(row)...)
+			r.add(r.pruneStep(row), row.Name, true)
 		}
 	}
 	for _, role := range []model.Role{model.RoleWorker, model.RoleMaster} {
 		for i := range rows {
 			if row := &rows[i]; row.Role == role && row.VM != nil && hasKind(row, ActPowerCycle) {
-				defs = append(defs, r.cycleSteps(row)...)
+				r.add(r.cycleStep(row), row.Name, disruptive(row, ActPowerCycle))
 			}
 		}
 	}
-	return defs
+	return r.defs
 }
 
-// withHook marks the node as touched when the step's Exec runs and follows
-// it with the hook step that fires on that mark.
-func (r *rolling) withHook(def *steps.StepDef, name string) []steps.StepDef {
-	exec := def.Exec
-	def.Exec = func(ctx context.Context, progress steps.Progress) error {
-		r.ran[name] = true
-		return exec(ctx, progress)
+// add appends the step, led in by the hook when it is a disruptive step
+// after the first; an uncordon-only cycle neither takes a hook nor counts.
+func (r *rolling) add(def steps.StepDef, name string, disruptive bool) {
+	if disruptive {
+		if r.disruptive > 0 {
+			r.defs = append(r.defs, r.hookStep(name, def.AlreadyDone))
+		}
+		r.disruptive++
 	}
-	return []steps.StepDef{*def, r.hookStep(name)}
+	r.defs = append(r.defs, def)
 }
 
-func (r *rolling) hookStep(name string) steps.StepDef {
+// hookStep shares the led step's AlreadyDone: a node with nothing left to
+// do needs no gate, and a hook that failed or was interrupted runs again on
+// the resume before its node.
+func (r *rolling) hookStep(name string, done func(context.Context) (bool, error)) steps.StepDef {
 	command := r.cfg.Lifecycle.BeforeNextNode.Command
 	return steps.StepDef{
-		ID: steps.StepID("hook:" + name), Name: "Run the before_next_node hook after " + name,
-		SkipWhen: func() bool { return command == "" || !r.ran[name] },
-		SkipReasonFunc: func() string {
-			if command == "" {
-				return "hook command empty"
-			}
-			return "node untouched"
-		},
-		Exec: func(ctx context.Context, progress steps.Progress) error { return r.hook(ctx, name, progress) },
+		ID: steps.StepID("hook:" + name), Name: "Run the before_next_node hook before " + name,
+		SkipWhen: func() bool { return command == "" }, SkipReason: "hook command empty",
+		AlreadyDone: done,
+		Exec:        func(ctx context.Context, progress steps.Progress) error { return r.hook(ctx, name, progress) },
 	}
 }
 
@@ -97,13 +96,13 @@ func (r *rolling) hook(ctx context.Context, name string, progress steps.Progress
 	return nil
 }
 
-func (r *rolling) pruneSteps(row *PlanRow) []steps.StepDef {
+func (r *rolling) pruneStep(row *PlanRow) steps.StepDef {
 	vm := *row.VM
-	return r.withHook(&steps.StepDef{
+	return steps.StepDef{
 		ID: steps.StepID("prune:" + row.Name), Name: "Drain and delete " + row.Name,
 		AlreadyDone: func(ctx context.Context) (bool, error) { return r.vmGone(ctx, vm.VMID) },
 		Exec:        func(ctx context.Context, progress steps.Progress) error { return r.prune(ctx, &vm, progress) },
-	}, row.Name)
+	}
 }
 
 func (r *rolling) vmGone(ctx context.Context, vmid int) (bool, error) {
@@ -146,15 +145,15 @@ func (r *rolling) prune(ctx context.Context, vm *proxmox.VMSummary, progress ste
 	return await(ctx, r.d.Driver, "delete "+vm.Name, task, err)
 }
 
-func (r *rolling) cycleSteps(row *PlanRow) []steps.StepDef {
+func (r *rolling) cycleStep(row *PlanRow) steps.StepDef {
 	name, ref, master := row.Name, row.VM.VMRef, row.Role == model.RoleMaster
-	return r.withHook(&steps.StepDef{
+	return steps.StepDef{
 		ID: steps.StepID("power-cycle:" + name), Name: "Power-cycle " + name,
 		AlreadyDone: func(ctx context.Context) (bool, error) { return r.cycled(ctx, name, ref) },
 		Exec: func(ctx context.Context, progress steps.Progress) error {
 			return r.powerCycle(ctx, name, ref, master, progress)
 		},
-	}, name)
+	}
 }
 
 // cycleLeg is where an interrupted cycle left the node, in execution order.

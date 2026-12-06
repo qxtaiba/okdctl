@@ -31,7 +31,9 @@ refused and nothing runs.
 With --dry-run the table and the step list are printed and nothing runs.
 --prune alone removes every unmanaged VM carrying the cluster's tag and
 --prune=<name> that one VM (write the = form; a space-separated name is not
-read). A power cycle or a prune drains the node first and needs --yes.
+read). A power cycle or a prune drains the node first and needs --yes; the
+lifecycle.before_next_node hook runs before each disruptive node after the
+first, and a hook that fails stops the run and runs again on the resume.
 
 Exits 0 when the cluster matches or the dry run finds nothing to do, 2 when
 the configuration is invalid or a row is refused, 3 when Proxmox cannot be

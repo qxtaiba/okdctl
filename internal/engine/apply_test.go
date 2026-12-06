@@ -39,7 +39,7 @@ var (
 	applyStepIDs = []string{
 		"preflight", "ensure-tools", "reconfigure:" + worker0, "grow:" + worker0,
 		"render-join", "build-join-iso", "upload-join-iso", "create-vms", "start-vms", "monitor-join", "detach-join-media",
-		"power-cycle:" + worker0, "hook:" + worker0,
+		"power-cycle:" + worker0,
 	}
 	shortPoll = pollTimings{
 		settleEvery: 5 * time.Millisecond, settleBudget: 60 * time.Millisecond,
