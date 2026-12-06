@@ -212,7 +212,7 @@ func (p *planner) nodeRow(n *model.NodeSpec) PlanRow {
 // diff orders a row's actions reconfigure, then grow, eject and the
 // refusals in config order, then the power cycle; a change already queued at
 // the wanted value is not reconfigured again but still needs the cycle, and
-// the boot order of a VM holding a CD-ROM is the eject's to reset.
+// the boot order of a VM holding a CD-ROM follows the media's own verdict.
 func (p *planner) diff(r *PlanRow, n *model.NodeSpec) {
 	changes := r.Config.Diff(vmSpec(n, p.px, p.inv.InfraID, ""))
 	queued := p.obs.Pending[n.VMID]
@@ -232,7 +232,7 @@ func (p *planner) diff(r *PlanRow, n *model.NodeSpec) {
 		case strings.HasPrefix(c.Field, "disks.") && strings.HasSuffix(c.Field, ".size"):
 			rest = append(rest, diskChange(c))
 		case c.Field == "ide2":
-			rest = append(rest, Action{Kind: ActEject, Detail: c.Have})
+			rest = append(rest, p.mediaChange(c.Have))
 		case c.Field == "boot" && r.Config.CDROM != "":
 		default:
 			rest = append(rest, Action{Kind: ActRefuse, Detail: fieldRefusal(c)})
@@ -266,6 +266,17 @@ func (p *planner) powerCycle(r *PlanRow) {
 }
 
 func needsCycle(key string) bool { return key == keyCores || key == keyMemory }
+
+// mediaChange ejects a join ISO of this cluster; the agent ISO or anything
+// else in the slot is up's to detach, since ejecting it here would turn up's
+// next run into an "already installed" refusal.
+func (p *planner) mediaChange(volID string) Action {
+	_, name, _ := strings.Cut(volID, ":iso/")
+	if strings.HasPrefix(name, "okd-"+p.inv.InfraID+"-join-") {
+		return Action{Kind: ActEject, Detail: volID}
+	}
+	return Action{Kind: ActRefuse, Detail: "install media " + volID + " still attached; run okdctl up to finish"}
+}
 
 func queuedAt(queued []proxmox.Pending, key, want string) bool {
 	return slices.ContainsFunc(queued, func(q proxmox.Pending) bool { return q.Key == key && !q.Delete && q.Pending == want })
