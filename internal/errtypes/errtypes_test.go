@@ -141,6 +141,7 @@ func TestWithHintUniformAcrossCategories(t *testing.T) {
 		{"cluster", &errtypes.ClusterError{Msg: "m"}, errtypes.KindCluster},
 		{"auth", &errtypes.AuthError{Msg: "m"}, errtypes.KindAuth},
 		{"usage", &errtypes.UsageError{Msg: "m"}, errtypes.KindUsage},
+		{"pending", &errtypes.PendingError{Msg: "m"}, errtypes.KindPending},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -169,6 +170,7 @@ func TestKindLabelAndExitCode(t *testing.T) {
 		{errtypes.KindCluster, "cluster error", 4},
 		{errtypes.KindAuth, "auth error", 5},
 		{errtypes.KindUsage, "usage error", 64},
+		{errtypes.KindPending, "pending changes", 7},
 	}
 	for _, tc := range cases {
 		if got := tc.kind.Label(); got != tc.label {
@@ -192,6 +194,7 @@ func TestDescribe(t *testing.T) {
 		{"cluster", &errtypes.ClusterError{Msg: "degraded"}, errtypes.KindCluster, true},
 		{"auth", &errtypes.AuthError{Msg: "denied"}, errtypes.KindAuth, true},
 		{"usage", &errtypes.UsageError{Msg: "bad flag"}, errtypes.KindUsage, true},
+		{"pending", &errtypes.PendingError{Msg: "2 changes"}, errtypes.KindPending, true},
 		{"unknown", errors.New("plain"), errtypes.KindUnknown, false},
 		{"nil", nil, errtypes.KindUnknown, false},
 	}
@@ -209,5 +212,22 @@ func TestAuthErrorDescribeIncludesPath(t *testing.T) {
 	d, ok := errtypes.Describe(&errtypes.AuthError{Msg: "refused", Path: "/etc/x"})
 	if !ok || !strings.Contains(d.Message, "/etc/x") {
 		t.Errorf("Describe(AuthError with Path) message = %q, want it to include the path", d.Message)
+	}
+}
+
+func TestPendingError_Exit7(t *testing.T) {
+	err := (&errtypes.PendingError{Msg: "2 changes pending"}).WithHint("run okdctl apply")
+	if got, want := err.Error(), "2 changes pending; run okdctl apply"; got != want {
+		t.Errorf("Error() = %q, want %q", got, want)
+	}
+	d, ok := errtypes.Describe(err)
+	if !ok || d.Kind != errtypes.KindPending {
+		t.Fatalf("Describe() = (%+v, %v), want KindPending", d, ok)
+	}
+	if d.Message != "2 changes pending" || d.Hint != "run okdctl apply" {
+		t.Errorf("Describe() = %+v, want Message and Hint split", d)
+	}
+	if got := d.Kind.ExitCode(); got != 7 {
+		t.Errorf("ExitCode() = %d, want 7", got)
 	}
 }

@@ -146,6 +146,24 @@ func (e *UsageError) WithHint(hint string) error {
 	return &c
 }
 
+// PendingError reports desired state the cluster has not been given yet
+// (exit 7); it is a verdict, not a failure, so it wraps nothing.
+type PendingError struct {
+	Msg  string
+	hint string
+}
+
+func (e *PendingError) Error() string {
+	return withHintSuffix(e.Msg, e.hint)
+}
+
+// WithHint returns a copy of e carrying hint; e is left unmodified. Implements HintAppender.
+func (e *PendingError) WithHint(hint string) error {
+	c := *e
+	c.hint = appendHint(e.hint, hint)
+	return &c
+}
+
 // Kind enumerates the errtypes categories for display and exit-code
 // classification; KindUnknown covers untyped errors (exit 1).
 type Kind int
@@ -158,6 +176,7 @@ const (
 	KindCluster
 	KindAuth
 	KindUsage
+	KindPending
 )
 
 // Label returns the human category name used as an error-box headline chip.
@@ -173,14 +192,16 @@ func (k Kind) Label() string {
 		return "auth error"
 	case KindUsage:
 		return "usage error"
+	case KindPending:
+		return "pending changes"
 	default:
 		return "error"
 	}
 }
 
 // ExitCode returns the BSD-sysexits code for the category tier (Config=2,
-// Network=3, Cluster=4, Auth=5, Usage=64, Unknown=1); the ErrConfigMissing
-// sentinel (66) is the caller's check.
+// Network=3, Cluster=4, Auth=5, Pending=7, Usage=64, Unknown=1); the
+// ErrConfigMissing sentinel (66) is the caller's check.
 func (k Kind) ExitCode() int {
 	switch k {
 	case KindConfig:
@@ -191,6 +212,8 @@ func (k Kind) ExitCode() int {
 		return 4
 	case KindAuth:
 		return 5
+	case KindPending:
+		return 7
 	case KindUsage:
 		return 64
 	default:
@@ -208,9 +231,9 @@ type Display struct {
 }
 
 // Describe decomposes err into Display parts, walking the Unwrap chain in
-// precedence order (Config > Network > Cluster > Auth > Usage) whatever the
-// wrap order. ok is false for an unknown category; the caller should then
-// render Kind.Label() ("error") with err.Error().
+// precedence order (Config > Network > Cluster > Auth > Usage > Pending)
+// whatever the wrap order. ok is false for an unknown category; the caller
+// should then render Kind.Label() ("error") with err.Error().
 func Describe(err error) (Display, bool) {
 	var cfg *ConfigError
 	if errors.As(err, &cfg) {
@@ -235,6 +258,10 @@ func Describe(err error) (Display, bool) {
 	var usage *UsageError
 	if errors.As(err, &usage) {
 		return Display{Kind: KindUsage, Message: usage.Msg, Hint: usage.hint}, true
+	}
+	var pending *PendingError
+	if errors.As(err, &pending) {
+		return Display{Kind: KindPending, Message: pending.Msg, Hint: pending.hint}, true
 	}
 	return Display{}, false
 }
