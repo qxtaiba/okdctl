@@ -82,7 +82,10 @@ func LockDown(root string) error {
 
 // StatISO returns the size and sha256 of the ISO already in the cluster directory.
 func StatISO(ctx context.Context, root string) (ISOInfo, error) {
-	path := workspace.ISOPath(root)
+	return statISOAt(ctx, workspace.ISOPath(root))
+}
+
+func statISOAt(ctx context.Context, path string) (ISOInfo, error) {
 	fi, err := os.Stat(path)
 	if err != nil {
 		return ISOInfo{}, fmt.Errorf("stat iso: %w", err)

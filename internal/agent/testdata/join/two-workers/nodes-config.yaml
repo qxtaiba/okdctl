@@ -1,0 +1,62 @@
+cpuArchitecture: x86_64
+hosts:
+- hostname: lab-worker0
+  interfaces:
+  - macAddress: 02:56:81:00:17:d4
+    name: eth0
+  networkConfig:
+    dns-resolver:
+      config:
+        server:
+        - 192.168.1.1
+    interfaces:
+    - ipv4:
+        address:
+        - ip: 192.168.1.160
+          prefix-length: 24
+        dhcp: false
+        enabled: true
+      ipv6:
+        enabled: false
+      mac-address: 02:56:81:00:17:d4
+      name: eth0
+      state: up
+      type: ethernet
+    routes:
+      config:
+      - destination: 0.0.0.0/0
+        next-hop-address: 192.168.1.1
+        next-hop-interface: eth0
+  rootDeviceHints:
+    serialNumber: okd6100d0
+- hostname: lab-worker1
+  interfaces:
+  - macAddress: 02:56:81:00:17:d5
+    name: eth0
+  networkConfig:
+    dns-resolver:
+      config:
+        server:
+        - 192.168.1.1
+    interfaces:
+    - ipv4:
+        address:
+        - ip: 192.168.1.161
+          prefix-length: 24
+        dhcp: false
+        enabled: true
+      ipv6:
+        enabled: false
+      mac-address: 02:56:81:00:17:d5
+      name: eth0
+      state: up
+      type: ethernet
+    routes:
+      config:
+      - destination: 0.0.0.0/0
+        next-hop-address: 192.168.1.1
+        next-hop-interface: eth0
+  rootDeviceHints:
+    serialNumber: okd6101d0
+sshKey: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHOwTnV4aMCOpfu75ZVipPPDHWOU9MUdXloUa6MGF/Dc
+  okdctl-golden
