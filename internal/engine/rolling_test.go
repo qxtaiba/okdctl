@@ -190,6 +190,18 @@ func assertArgvLacks(t *testing.T, lines []string, subs ...string) {
 	}
 }
 
+// assertResumedCycle checks a cycle that skipped the drain and the shutdown:
+// no cordon, drain or debug argv, the uncordon issued and the given progress.
+func assertResumedCycle(t *testing.T, h *harness, name string, progress ...string) {
+	t.Helper()
+	lines := h.argvLines(t)
+	assertArgvLacks(t, lines, " adm cordon ", " adm drain ", " debug node/")
+	assertArgvOrder(t, lines, " adm uncordon "+name)
+	if got := h.rep.progress["power-cycle:"+name]; !slices.Equal(got, progress) {
+		t.Errorf("progress = %q; want %q", got, progress)
+	}
+}
+
 func TestApply_PowerCycleWorker(t *testing.T) {
 	t.Run("full cycle", func(t *testing.T) {
 		h := newHarness(t)
@@ -244,15 +256,10 @@ func TestApply_PowerCycleWorker(t *testing.T) {
 		if want := []string{"ensure-tools", "power-cycle:" + n.Name}; !slices.Equal(res.Executed, want) {
 			t.Errorf("Executed = %q; want %q", res.Executed, want)
 		}
-		lines := h.argvLines(t)
-		assertArgvLacks(t, lines, " adm cordon ", " adm drain ", " debug node/")
-		assertArgvOrder(t, lines, " adm uncordon "+n.Name)
 		if want := []string{"Start " + itoa(n.VMID)}; !slices.Equal(h.fake.Calls, want) || vm.Status != vmRunning {
 			t.Errorf("calls = %q, status = %s; want %q and running", h.fake.Calls, vm.Status, want)
 		}
-		if want := []string{"start " + n.Name, "uncordon " + n.Name}; !slices.Equal(h.rep.progress["power-cycle:"+n.Name], want) {
-			t.Errorf("progress = %q; want %q", h.rep.progress["power-cycle:"+n.Name], want)
-		}
+		assertResumedCycle(t, h, n.Name, "start "+n.Name, "uncordon "+n.Name)
 	})
 
 	t.Run("resumes a booting cordoned node at the ready wait", func(t *testing.T) {
@@ -278,15 +285,10 @@ func TestApply_PowerCycleWorker(t *testing.T) {
 		if want := []string{"ensure-tools", "power-cycle:" + n.Name}; !slices.Equal(res.Executed, want) {
 			t.Errorf("Executed = %q; want %q", res.Executed, want)
 		}
-		lines := h.argvLines(t)
-		assertArgvLacks(t, lines, " adm cordon ", " adm drain ", " debug node/")
-		assertArgvOrder(t, lines, " adm uncordon "+n.Name)
 		if len(h.fake.Calls) != 0 {
 			t.Errorf("calls = %q; want none", h.fake.Calls)
 		}
-		if want := []string{"node " + n.Name + " not ready", "uncordon " + n.Name}; !slices.Equal(h.rep.progress["power-cycle:"+n.Name], want) {
-			t.Errorf("progress = %q; want %q", h.rep.progress["power-cycle:"+n.Name], want)
-		}
+		assertResumedCycle(t, h, n.Name, "node "+n.Name+" not ready", "uncordon "+n.Name)
 	})
 
 	t.Run("resumes a cordoned ready node at uncordon", func(t *testing.T) {
@@ -309,15 +311,10 @@ func TestApply_PowerCycleWorker(t *testing.T) {
 		if want := []string{"ensure-tools", "power-cycle:" + n.Name}; !slices.Equal(res.Executed, want) {
 			t.Errorf("Executed = %q; want %q", res.Executed, want)
 		}
-		lines := h.argvLines(t)
-		assertArgvLacks(t, lines, " adm cordon ", " adm drain ", " debug node/")
-		assertArgvOrder(t, lines, " adm uncordon "+n.Name)
 		if len(h.fake.Calls) != 0 {
 			t.Errorf("calls = %q; want none", h.fake.Calls)
 		}
-		if want := []string{"uncordon " + n.Name}; !slices.Equal(h.rep.progress["power-cycle:"+n.Name], want) {
-			t.Errorf("progress = %q; want %q", h.rep.progress["power-cycle:"+n.Name], want)
-		}
+		assertResumedCycle(t, h, n.Name, "uncordon "+n.Name)
 	})
 }
 

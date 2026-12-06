@@ -44,14 +44,14 @@ func (st *applyState) rolling(rows []PlanRow) []steps.StepDef {
 
 // add appends the step, led in by the hook when it is a disruptive step
 // after the first; an uncordon-only cycle neither takes a hook nor counts.
-func (r *rolling) add(def steps.StepDef, name string, disruptive bool) {
+func (r *rolling) add(def *steps.StepDef, name string, disruptive bool) {
 	if disruptive {
 		if r.disruptive > 0 {
 			r.defs = append(r.defs, r.hookStep(name, def.AlreadyDone))
 		}
 		r.disruptive++
 	}
-	r.defs = append(r.defs, def)
+	r.defs = append(r.defs, *def)
 }
 
 // hookStep shares the led step's AlreadyDone: a node with nothing left to
@@ -96,9 +96,9 @@ func (r *rolling) hook(ctx context.Context, name string, progress steps.Progress
 	return nil
 }
 
-func (r *rolling) pruneStep(row *PlanRow) steps.StepDef {
+func (r *rolling) pruneStep(row *PlanRow) *steps.StepDef {
 	vm := *row.VM
-	return steps.StepDef{
+	return &steps.StepDef{
 		ID: steps.StepID("prune:" + row.Name), Name: "Drain and delete " + row.Name,
 		AlreadyDone: func(ctx context.Context) (bool, error) { return r.vmGone(ctx, vm.VMID) },
 		Exec:        func(ctx context.Context, progress steps.Progress) error { return r.prune(ctx, &vm, progress) },
@@ -145,9 +145,9 @@ func (r *rolling) prune(ctx context.Context, vm *proxmox.VMSummary, progress ste
 	return await(ctx, r.d.Driver, "delete "+vm.Name, task, err)
 }
 
-func (r *rolling) cycleStep(row *PlanRow) steps.StepDef {
+func (r *rolling) cycleStep(row *PlanRow) *steps.StepDef {
 	name, ref, master := row.Name, row.VM.VMRef, row.Role == model.RoleMaster
-	return steps.StepDef{
+	return &steps.StepDef{
 		ID: steps.StepID("power-cycle:" + name), Name: "Power-cycle " + name,
 		AlreadyDone: func(ctx context.Context) (bool, error) { return r.cycled(ctx, name, ref) },
 		Exec: func(ctx context.Context, progress steps.Progress) error {
