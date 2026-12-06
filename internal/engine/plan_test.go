@@ -251,12 +251,30 @@ func TestPlan_Rows(t *testing.T) {
 			row: worker, kinds: []ActionKind{ActRefuse}, refusal: "minimal-worker0: machine is pc, spec says q35; needs a recreate",
 		},
 		{
-			name: "iso left in the cd-rom ejects",
+			name: "join iso left in the cd-rom ejects",
 			setup: func(t *testing.T, f *planFixture) {
 				f.edit(t, worker, func(c *proxmox.VMConfig) { c.CDROM = "local:iso/okd-minimal-0a1b2c-join-0a1b2c3d.iso" })
 			},
 			row: worker, kinds: []ActionKind{ActEject},
 			detail: map[ActionKind]string{ActEject: "local:iso/okd-minimal-0a1b2c-join-0a1b2c3d.iso"}, text: "eject",
+		},
+		{
+			name: "agent iso still attached refused",
+			setup: func(t *testing.T, f *planFixture) {
+				f.edit(t, worker, func(c *proxmox.VMConfig) {
+					c.CDROM = "local:iso/okd-minimal-0a1b2c-agent.iso"
+					c.BootOrder = []string{"scsi0", "ide2"}
+				})
+			},
+			row: worker, kinds: []ActionKind{ActRefuse},
+			refusal: "minimal-worker0: install media local:iso/okd-minimal-0a1b2c-agent.iso still attached; run okdctl up to finish",
+		},
+		{
+			name: "another cluster's join iso refused",
+			setup: func(t *testing.T, f *planFixture) {
+				f.edit(t, worker, func(c *proxmox.VMConfig) { c.CDROM = "local:iso/okd-other-9f3a1c-join-0a1b2c3d.iso" })
+			},
+			row: worker, kinds: []ActionKind{ActRefuse}, refusal: "minimal-worker0: install media local:iso/okd-other-9f3a1c-join-0a1b2c3d.iso still attached",
 		},
 		{
 			name:  "tagged vm without spec is unmanaged",
@@ -486,7 +504,7 @@ func TestPlan_OtherClusterRefused(t *testing.T) {
 	}
 }
 
-func TestPlanApply_InstalledWithMediaEjects(t *testing.T) {
+func TestPlanApply_InstalledWithMediaRefuses(t *testing.T) {
 	h := newHarness(t)
 	h.installed(t)
 	h.fixture(t, "nodes", threeNodes)
@@ -494,12 +512,13 @@ func TestPlanApply_InstalledWithMediaEjects(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PlanApply: %v", err)
 	}
-	if p.Empty() || len(p.Refusals) != 0 {
-		t.Errorf("Empty = %v, Refusals = %q", p.Empty(), p.Refusals)
+	if len(p.Refusals) != 3 {
+		t.Errorf("Refusals = %q; want one per vm", p.Refusals)
 	}
 	for i := range p.Rows {
-		if got := p.Rows[i].ActionText(); got != "eject" {
-			t.Errorf("row %s = %q; want eject alone", p.Rows[i].Name, got)
+		got := p.Rows[i].ActionText()
+		if !strings.HasPrefix(got, "refuse: install media local:iso/okd-") || !strings.HasSuffix(got, " still attached; run okdctl up to finish") {
+			t.Errorf("row %s = %q; want the attached-media refusal alone", p.Rows[i].Name, got)
 		}
 	}
 }
