@@ -78,6 +78,9 @@ func runApplyCmd(cmd *cobra.Command, _ []string) error {
 	if applyDryRun {
 		return dryRunVerdict(plan)
 	}
+	if plan.Empty() {
+		return nil
+	}
 	if err := applyGate(plan, applyYes); err != nil {
 		return err
 	}

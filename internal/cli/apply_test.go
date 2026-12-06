@@ -331,6 +331,24 @@ func TestApply_YesRuns(t *testing.T) {
 	}
 }
 
+func TestApply_EmptyPlanRunsNothing(t *testing.T) {
+	h := newCmdHarness(t)
+	h.planStub(&engine.ApplyPlan{Cluster: "minimal", InfraID: testInfraID, ClusterUp: true})
+	out, err := h.run(t, "apply", "--yes")
+	if err != nil {
+		t.Fatalf("err = %v, want nil", err)
+	}
+	if h.applied != nil {
+		t.Fatal("empty plan reached the apply seam")
+	}
+	if !strings.HasSuffix(out, "\nnothing to change\n") || strings.Contains(out, "applied") || strings.Contains(out, "STEPS") {
+		t.Fatalf("stdout = %q, want it to end with the nothing line and run nothing", out)
+	}
+	if lockBusy(h.deps.Root) {
+		t.Fatal("lock still held after an empty apply")
+	}
+}
+
 func TestApply_PruneFlagForms(t *testing.T) {
 	cases := map[string]struct {
 		args []string
