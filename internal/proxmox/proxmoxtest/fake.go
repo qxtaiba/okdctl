@@ -35,14 +35,19 @@ var privileges = []string{
 }
 
 // VM is one fake VM: the spec it was created from, its power state, the ISO
-// in its CD-ROM slot and the changes queued for its next stop.
+// in its CD-ROM slot, the live tags and onboot flag, and the changes queued
+// for its next stop. Spec.Tag stays the infra-ID tag whatever Tags holds.
 type VM struct {
 	Ref     proxmox.VMRef
 	Spec    proxmox.VMSpec
 	Status  string
 	CDROM   string
+	Tags    []string
+	OnBoot  bool
 	Pending []proxmox.Pending
 }
+
+func (vm *VM) tags() []string { return slices.Sorted(slices.Values(vm.Tags)) }
 
 // Fake is an in-memory proxmox.Driver; Calls records every mutating call as
 // "<Method> <subject>" and Fail[method] makes that method return the error
@@ -209,7 +214,7 @@ func (f *Fake) ListVMs(context.Context) ([]proxmox.VMSummary, error) {
 		vm := f.VMs[vmid]
 		out = append(out, proxmox.VMSummary{
 			VMRef: vm.Ref, Type: "qemu", Name: vm.Spec.Name, Status: vm.Status,
-			Tags: []string{vm.Spec.Tag}, Pool: vm.Spec.Pool,
+			Tags: vm.tags(), Pool: vm.Spec.Pool,
 			MaxMemMiB: vm.Spec.MemoryMiB, MaxCPU: vm.Spec.Cores,
 		})
 	}
@@ -242,7 +247,7 @@ func (f *Fake) VMConfig(_ context.Context, ref proxmox.VMRef) (proxmox.VMConfig,
 	return proxmox.VMConfig{
 		Name: spec.Name, Cores: spec.Cores, Sockets: 1, CPUType: spec.CPUType, MemoryMiB: spec.MemoryMiB,
 		Balloon: 0, BIOS: "ovmf", Machine: "q35", SCSIHW: "virtio-scsi-single", OSType: "l26",
-		OnBoot: true, AgentEnabled: true, BootOrder: boot, Tags: []string{spec.Tag},
+		OnBoot: vm.OnBoot, AgentEnabled: true, BootOrder: boot, Tags: vm.tags(),
 		NICModel: "virtio", MAC: spec.MAC, MACs: []string{spec.MAC}, Bridge: spec.Bridge, VLAN: spec.VLAN,
 		Disks: disks, EFI: &proxmox.EFIConfig{Storage: spec.EFIStorage}, CDROM: vm.CDROM,
 	}, nil
@@ -276,18 +281,22 @@ func (f *Fake) CreateVM(_ context.Context, node string, spec proxmox.VMSpec) (pr
 		}
 	} else {
 		f.VMs[spec.VMID] = &VM{
-			Ref: proxmox.VMRef{Node: node, VMID: spec.VMID}, Spec: spec, Status: statusStopped, CDROM: spec.ISOVolID,
+			Ref: proxmox.VMRef{Node: node, VMID: spec.VMID}, Spec: spec, Status: statusStopped,
+			CDROM: spec.ISOVolID, Tags: []string{spec.Tag}, OnBoot: true,
 		}
 	}
 	return f.record("CreateVM", strconv.Itoa(spec.VMID)), nil
 }
 
-// UpdateVM implements proxmox.Driver: Tags apply at once, while Cores and
-// MemoryMiB on a running VM queue as pending until Stop or Shutdown.
+// UpdateVM implements proxmox.Driver: Tags and OnBoot apply at once, while
+// Cores and MemoryMiB on a running VM queue as pending until Stop or Shutdown.
 func (f *Fake) UpdateVM(_ context.Context, ref proxmox.VMRef, patch proxmox.VMPatch, _ string) (proxmox.Task, error) {
 	return f.vmOp("UpdateVM", ref, func(vm *VM) error {
-		if len(patch.Tags) > 0 {
-			vm.Spec.Tag = patch.Tags[0]
+		if patch.Tags != nil {
+			vm.Tags = slices.Clone(patch.Tags)
+		}
+		if patch.OnBoot != nil {
+			vm.OnBoot = *patch.OnBoot
 		}
 		running := vm.Status == statusRunning
 		if patch.Cores != nil {
