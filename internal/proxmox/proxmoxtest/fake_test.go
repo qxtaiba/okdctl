@@ -23,9 +23,25 @@ const (
 
 func spec(t string) proxmox.VMSpec {
 	return proxmox.VMSpec{
-		VMID: vmid, Name: "lab-9f3a1c-master-0", Cores: 4, MemoryMiB: 16384,
-		MAC: "BC:24:11:00:17:7A", ISOVolID: "local:iso/agent.x86_64.iso", Tag: t,
+		VMID: vmid, Name: "lab-9f3a1c-master-0", CPUType: "host", Cores: 4, MemoryMiB: 16384,
+		Disks: []proxmox.DiskSpec{
+			{Slot: "scsi0", Storage: "local-lvm", SizeGiB: 120, Serial: "master-0-root"},
+			{Slot: "scsi1", Storage: "local-lvm", SizeGiB: 500, Serial: "master-0-data"},
+		},
+		EFIStorage: "local-lvm", MAC: "BC:24:11:00:17:7A", Bridge: "vmbr0", VLAN: 227,
+		ISOVolID: "local:iso/agent.x86_64.iso", Tag: t,
 	}
+}
+
+func intp(n int) *int { return &n }
+
+func vmConfig(t *testing.T, f *Fake) proxmox.VMConfig {
+	t.Helper()
+	cfg, err := f.VMConfig(context.Background(), proxmox.VMRef{Node: "pve", VMID: vmid})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg
 }
 
 func create(t *testing.T, f *Fake) {
@@ -105,6 +121,120 @@ func TestFakeVMLifecycle(t *testing.T) {
 	}
 	want := []string{"CreateVM 6010", "Start 6010", "Reset 6010", "DetachISO 6010"}
 	if !reflect.DeepEqual(f.Calls, want) {
+		t.Fatalf("Calls = %q, want %q", f.Calls, want)
+	}
+}
+
+func TestFake_ConfigMatchesSpec(t *testing.T) {
+	f := New()
+	create(t, f)
+	if changes := vmConfig(t, f).Diff(spec(tag)); len(changes) != 0 {
+		t.Fatalf("Diff() = %+v, want none", changes)
+	}
+
+	t.Run("after detach the spec without an iso matches", func(t *testing.T) {
+		if _, err := f.DetachISO(context.Background(), proxmox.VMRef{Node: "pve", VMID: vmid}); err != nil {
+			t.Fatal(err)
+		}
+		want := spec(tag)
+		want.ISOVolID = ""
+		if changes := vmConfig(t, f).Diff(want); len(changes) != 0 {
+			t.Fatalf("Diff() = %+v, want none", changes)
+		}
+	})
+}
+
+func TestFake_UpdateVMQueuesPendingWhileRunning(t *testing.T) {
+	ctx := context.Background()
+	ref := proxmox.VMRef{Node: "pve", VMID: vmid}
+	f := New()
+	create(t, f)
+	if _, err := f.Start(ctx, ref); err != nil {
+		t.Fatal(err)
+	}
+	patch := proxmox.VMPatch{Cores: intp(8), MemoryMiB: intp(32768), Tags: []string{"other-1a2b3c"}}
+	if _, err := f.UpdateVM(ctx, ref, patch, "d1"); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := f.VMPending(ctx, ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []proxmox.Pending{
+		{Key: "cores", Value: "4", Pending: "8"},
+		{Key: "memory", Value: "16384", Pending: "32768"},
+	}
+	if !reflect.DeepEqual(pending, want) {
+		t.Fatalf("VMPending() = %+v, want %+v", pending, want)
+	}
+	if cfg := vmConfig(t, f); cfg.Cores != 4 || cfg.MemoryMiB != 16384 || !reflect.DeepEqual(cfg.Tags, []string{"other-1a2b3c"}) {
+		t.Fatalf("VMConfig() = %+v, want cores 4, memory 16384, tags [other-1a2b3c]", cfg)
+	}
+	if vm := f.VMs[vmid]; vm.Spec.Cores != 4 || vm.Spec.MemoryMiB != 16384 {
+		t.Fatalf("Spec = %+v, want cores 4, memory 16384 while running", vm.Spec)
+	}
+
+	t.Run("stop applies the queue", func(t *testing.T) {
+		if _, err := f.Stop(ctx, ref); err != nil {
+			t.Fatal(err)
+		}
+		if vm := f.VMs[vmid]; vm.Spec.Cores != 8 || vm.Spec.MemoryMiB != 32768 || len(vm.Pending) != 0 {
+			t.Fatalf("after Stop: Spec = %+v, Pending = %+v", vm.Spec, vm.Pending)
+		}
+		if pending, err := f.VMPending(ctx, ref); err != nil || len(pending) != 0 {
+			t.Fatalf("VMPending() = %+v, %v; want none", pending, err)
+		}
+	})
+
+	t.Run("stopped vm applies directly", func(t *testing.T) {
+		if _, err := f.UpdateVM(ctx, ref, proxmox.VMPatch{Cores: intp(2)}, "d2"); err != nil {
+			t.Fatal(err)
+		}
+		if vm := f.VMs[vmid]; vm.Spec.Cores != 2 || len(vm.Pending) != 0 {
+			t.Fatalf("Spec = %+v, Pending = %+v", vm.Spec, vm.Pending)
+		}
+	})
+
+	t.Run("shutdown applies the queue", func(t *testing.T) {
+		if _, err := f.Start(ctx, ref); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.UpdateVM(ctx, ref, proxmox.VMPatch{Cores: intp(6)}, "d3"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Shutdown(ctx, ref, time.Minute, false); err != nil {
+			t.Fatal(err)
+		}
+		if vm := f.VMs[vmid]; vm.Spec.Cores != 6 || len(vm.Pending) != 0 || vm.Status != "stopped" {
+			t.Fatalf("after Shutdown: %+v", vm)
+		}
+	})
+}
+
+func TestFake_ResizeDiskGrows(t *testing.T) {
+	ctx := context.Background()
+	ref := proxmox.VMRef{Node: "pve", VMID: vmid}
+	f := New()
+	create(t, f)
+	if _, err := f.ResizeDisk(ctx, ref, "scsi1", "+10G"); err != nil {
+		t.Fatal(err)
+	}
+	if got := vmConfig(t, f).Disks["scsi1"].SizeGiB; got != 510 {
+		t.Fatalf("scsi1 = %dG after +10G, want 510G", got)
+	}
+	if _, err := f.ResizeDisk(ctx, ref, "scsi1", "600G"); err != nil {
+		t.Fatal(err)
+	}
+	if got := vmConfig(t, f).Disks["scsi1"].SizeGiB; got != 600 {
+		t.Fatalf("scsi1 = %dG after 600G, want 600G", got)
+	}
+	if _, err := f.ResizeDisk(ctx, ref, "scsi7", "+1G"); err == nil {
+		t.Fatal("ResizeDisk of an absent slot succeeded")
+	}
+	if _, err := f.ResizeDisk(ctx, ref, "scsi1", "lots"); err == nil {
+		t.Fatal("ResizeDisk with an unparsable size succeeded")
+	}
+	if want := []string{"CreateVM 6010", "ResizeDisk 6010", "ResizeDisk 6010"}; !reflect.DeepEqual(f.Calls, want) {
 		t.Fatalf("Calls = %q, want %q", f.Calls, want)
 	}
 }
