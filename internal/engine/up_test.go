@@ -66,13 +66,15 @@ exit 99
 
 // ocShim answers oc get <kind> from <root>/oc-fixtures/<kind>.<n>.json, n
 // the CSR approvals so far, else <kind>.json, builds a join ISO into --dir,
-// reports every monitored address Ready and records every argv and stdin.
+// reports every monitored address Ready, marks a debug node/<n> shutdown in
+// poweroff-<n> and records every argv and stdin.
 const ocShim = `#!/bin/sh
 [ "$1" = version ] && { echo "Client Version: RELEASE"; exit 0; }
 OC_DIR="$(cd "$(dirname "$0")/.." && pwd)/oc-fixtures"
 approvals=$(grep -c 'adm certificate approve' "$OC_DIR/argv" 2>/dev/null)
 printf '%s\n' "$*" >> "$OC_DIR/argv"
 cat >> "$OC_DIR/stdin"
+[ "$3" = debug ] && { : > "$OC_DIR/poweroff-${4#node/}"; exit 0; }
 case "$3 $4 $5" in
   "adm node-image create") printf 'fake join iso' > "$7/node.x86_64.iso"; exit 0 ;;
   "adm node-image monitor") for ip in $(printf '%s' "$7" | tr , ' '); do echo "Node $ip: Node is Ready"; done; exit 0 ;;
@@ -223,7 +225,7 @@ func (h *harness) ocFile(t *testing.T, name string) string {
 func (h *harness) deps() *Deps {
 	h.rep = &recorder{progress: map[string][]string{}}
 	return &Deps{
-		Root: h.root, Cfg: h.cfg, Driver: h.fake, Probe: h.probe, Reporter: h.rep,
+		Root: h.root, Cfg: h.cfg, Driver: &guestDriver{Fake: h.fake, markers: h.ocDir}, Probe: h.probe, Reporter: h.rep,
 		Supervise: func(_ context.Context, d *agent.SuperviseDeps, phase agent.Phase) error {
 			h.mu.Lock()
 			defer h.mu.Unlock()

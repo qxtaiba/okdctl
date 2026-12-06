@@ -38,7 +38,8 @@ func Apply(ctx context.Context, plan *ApplyPlan, yes bool) (*ApplyResult, error)
 }
 
 // Steps lists the plan's steps in execution order: the preflight and the
-// tools, each node's reconfigure, grow and eject, then the join batch; a dry
+// tools, each node's reconfigure, grow and eject, the join batch, then the
+// prunes and power cycles one node at a time with the hook after each; a dry
 // run prints the IDs. With a batch in the plan the ejects leave the join
 // media to detach-join-media, since the batch's VMs may still boot from it.
 func (p *ApplyPlan) Steps() []steps.StepDef {
@@ -61,7 +62,7 @@ func (p *ApplyPlan) Steps() []steps.StepDef {
 	if len(join.nodes) > 0 {
 		defs = append(defs, join.steps()...)
 	}
-	return defs
+	return append(defs, st.rolling(p.Rows)...)
 }
 
 func (p *ApplyPlan) nodesWith(kind ActionKind) []model.NodeSpec {
