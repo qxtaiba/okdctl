@@ -3,10 +3,13 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/qxtaiba/okdctl/internal/errtypes"
 	"github.com/qxtaiba/okdctl/internal/model"
 	"github.com/qxtaiba/okdctl/internal/workspace"
 )
@@ -74,6 +77,22 @@ func TestReadStatus_ClusterUp(t *testing.T) {
 		if s.Rows[i].Actions != nil {
 			t.Errorf("row %s carries actions %v", names[i], s.Rows[i].Actions)
 		}
+	}
+}
+
+func TestReadStatus_FailedReadIsClusterError(t *testing.T) {
+	h := newHarness(t)
+	h.installed(t)
+	h.fixture(t, "nodes", nodeList(masterNames...))
+	h.fixture(t, "storageclasses", "not json")
+
+	_, err := ReadStatus(context.Background(), h.deps())
+	var clusterErr *errtypes.ClusterError
+	if !errors.As(err, &clusterErr) || !strings.HasPrefix(clusterErr.Msg, "read default storageclass: list storageclasses: decode storageclasses") {
+		t.Fatalf("ReadStatus = %v; want a ClusterError naming the read", err)
+	}
+	if clusterErr.Err == nil {
+		t.Error("ClusterError.Err = nil; want the oc read's error kept")
 	}
 }
 
