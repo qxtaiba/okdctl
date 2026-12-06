@@ -104,7 +104,7 @@ func (st *applyState) rowSteps(r *PlanRow) []steps.StepDef {
 	}
 	if hasKind(r, ActEject) {
 		defs = append(defs, steps.StepDef{
-			ID: steps.StepID("eject:" + r.Name), Name: "Eject the join ISO from " + r.Name,
+			ID: steps.StepID("eject:" + r.Name), Name: "Eject and delete the join ISO of " + r.Name,
 			AlreadyDone: n.ejected, Exec: n.eject,
 		})
 	}
@@ -227,9 +227,17 @@ func (n *nodeStep) ejected(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("read config of %s: %w", n.spec.Name, err)
 	}
-	return cfg.CDROM == "", nil
+	if cfg.CDROM != "" {
+		return false, nil
+	}
+	return n.joinMediaGone(ctx)
 }
 
+// eject detaches a join ISO left after a Ready join and clears the join media
+// as detach-join-media would have, token-bearing ISO included.
 func (n *nodeStep) eject(ctx context.Context, progress steps.Progress) error {
-	return ejectAll(ctx, n.d.Driver, []proxmox.VMSummary{*n.vm}, progress)
+	if err := ejectAll(ctx, n.d.Driver, []proxmox.VMSummary{*n.vm}, progress); err != nil {
+		return err
+	}
+	return n.clearJoinMedia(ctx, progress)
 }
