@@ -284,7 +284,10 @@ func TestApply_JoinResumes(t *testing.T) {
 	if got := h.rep.skipped("no vm to create"); !slices.Equal(got, []string{"preflight"}) {
 		t.Errorf("skipped without a create = %q", got)
 	}
-	wantRan := []string{"ensure-tools", "render-join", "start-vms", "monitor-join", "detach-join-media"}
+	if got := h.rep.skipped("vms already exist"); !slices.Equal(got, []string{"render-join"}) {
+		t.Errorf("skipped as existing = %q; want render-join", got)
+	}
+	wantRan := []string{"ensure-tools", "start-vms", "monitor-join", "detach-join-media"}
 	if !slices.Equal(h.rep.started, wantRan) {
 		t.Errorf("started = %q; want %q", h.rep.started, wantRan)
 	}
@@ -421,6 +424,53 @@ func TestApply_DisruptiveNeedsYes(t *testing.T) {
 	}
 	if got := h.calls("UpdateVM "); len(got) != 1 {
 		t.Errorf("calls = %q; want one UpdateVM", h.fake.Calls)
+	}
+}
+
+func TestApply_ResumeEjectsAfterTheBatchJoins(t *testing.T) {
+	h := newHarness(t)
+	infraID := h.synced(t)
+	w := h.workers(t, 2)
+	ready, joining := &w[0], &w[1]
+	volID := "local:iso/" + agent.JoinISOName(infraID, []string{ready.Name, joining.Name})
+	for _, n := range []*model.NodeSpec{ready, joining} {
+		h.existing(t, n).CDROM = volID
+	}
+	h.fake.ISOs["pve/local"] = append(h.fake.ISOs["pve/local"], proxmox.Volume{VolID: volID, Size: 13})
+	h.fixture(t, "nodes", nodeList(append(slices.Clone(masterNames), ready.Name)...))
+	h.joinFixtures(t, joining.Name)
+	h.fixture(t, "nodes.2", nodeList(append(slices.Clone(masterNames), ready.Name, joining.Name)...))
+	p := h.plan(t)
+	if got := kinds(rowNamed(t, p, ready.Name)); !slices.Equal(got, []ActionKind{ActEject}) {
+		t.Fatalf("%s kinds = %v; want eject", ready.Name, got)
+	}
+	if got := kinds(rowNamed(t, p, joining.Name)); !slices.Equal(got, []ActionKind{ActJoin}) {
+		t.Fatalf("%s kinds = %v; want join", joining.Name, got)
+	}
+	if _, err := Apply(context.Background(), p, false); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	wantCalls := []string{"DetachISO " + itoa(ready.VMID), "DetachISO " + itoa(joining.VMID), "DeleteVolume pve/local " + volID}
+	if !slices.Equal(h.fake.Calls, wantCalls) {
+		t.Errorf("calls = %q\nwant %q", h.fake.Calls, wantCalls)
+	}
+	if strings.Contains(h.ocFile(t, "argv"), " adm node-image create ") {
+		t.Error("oc adm node-image create ran although every vm exists")
+	}
+	if got := h.rep.skipped("vms already exist"); !slices.Equal(got, []string{"render-join"}) {
+		t.Errorf("skipped as existing = %q; want render-join", got)
+	}
+	if got := h.rep.skipped("already done"); !slices.Equal(got, []string{"build-join-iso", "upload-join-iso", "create-vms", "start-vms"}) {
+		t.Errorf("skipped = %q", got)
+	}
+	if wantRan := []string{"ensure-tools", "eject:" + ready.Name, "monitor-join", "detach-join-media"}; !slices.Equal(h.rep.started, wantRan) {
+		t.Errorf("started = %q; want %q", h.rep.started, wantRan)
+	}
+	if got := h.approvals(t); !slices.Equal(got, []string{csrFirst, csrSecond}) {
+		t.Errorf("approvals = %q; want %q", got, []string{csrFirst, csrSecond})
+	}
+	if len(h.fake.ISOs["pve/local"]) != 1 || exists(workspace.JoinDir(h.root)) {
+		t.Errorf("join media left behind: pve %v, join dir %v", h.fake.ISOs["pve/local"], exists(workspace.JoinDir(h.root)))
 	}
 }
 

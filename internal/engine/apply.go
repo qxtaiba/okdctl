@@ -39,14 +39,15 @@ func Apply(ctx context.Context, plan *ApplyPlan, yes bool) (*ApplyResult, error)
 
 // Steps lists the plan's steps in execution order: the preflight and the
 // tools, each node's reconfigure, grow and eject, then the join batch; a dry
-// run prints the IDs.
+// run prints the IDs. With a batch in the plan the ejects leave the join
+// media to detach-join-media, since the batch's VMs may still boot from it.
 func (p *ApplyPlan) Steps() []steps.StepDef {
 	st := p.st
-	join := st.join(p.nodesWith(ActJoin))
+	join := st.join(p.nodesWith(ActJoin), len(p.nodesWith(ActCreate)) == 0)
 	defs := []steps.StepDef{
 		{
 			ID: "preflight", Name: "Check the Proxmox cluster and this host",
-			SkipWhen:   func() bool { return len(p.nodesWith(ActCreate)) == 0 },
+			SkipWhen:   func() bool { return join.vmsExist },
 			SkipReason: "no vm to create",
 			Exec: func(ctx context.Context, progress steps.Progress) error {
 				return st.runPreflight(ctx, progress, st.record.InfraID, join.isoBytes())
@@ -55,7 +56,7 @@ func (p *ApplyPlan) Steps() []steps.StepDef {
 		{ID: "ensure-tools", Name: "Pin the installer tools", Exec: st.ensureTools},
 	}
 	for i := range p.Rows {
-		defs = append(defs, st.rowSteps(&p.Rows[i])...)
+		defs = append(defs, st.rowSteps(&p.Rows[i], len(join.nodes) == 0)...)
 	}
 	if len(join.nodes) > 0 {
 		defs = append(defs, join.steps()...)
@@ -77,18 +78,20 @@ func hasKind(r *PlanRow, kind ActionKind) bool {
 	return slices.ContainsFunc(r.Actions, func(a Action) bool { return a.Kind == kind })
 }
 
-// nodeStep is one existing VM the non-disruptive steps act on.
+// nodeStep is one existing VM the non-disruptive steps act on; clearMedia
+// makes its eject clear the cluster's join media too.
 type nodeStep struct {
 	*applyState
-	spec *model.NodeSpec
-	vm   *proxmox.VMSummary
+	spec       *model.NodeSpec
+	vm         *proxmox.VMSummary
+	clearMedia bool
 }
 
-func (st *applyState) rowSteps(r *PlanRow) []steps.StepDef {
+func (st *applyState) rowSteps(r *PlanRow, clearMedia bool) []steps.StepDef {
 	if r.Spec == nil || r.VM == nil {
 		return nil
 	}
-	n := &nodeStep{applyState: st, spec: r.Spec, vm: r.VM}
+	n := &nodeStep{applyState: st, spec: r.Spec, vm: r.VM, clearMedia: clearMedia}
 	var defs []steps.StepDef
 	if hasKind(r, ActReconfigure) {
 		defs = append(defs, steps.StepDef{
@@ -227,17 +230,21 @@ func (n *nodeStep) ejected(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("read config of %s: %w", n.spec.Name, err)
 	}
-	if cfg.CDROM != "" {
-		return false, nil
+	if cfg.CDROM != "" || !n.clearMedia {
+		return cfg.CDROM == "", nil
 	}
 	return n.joinMediaGone(ctx)
 }
 
-// eject detaches a join ISO left after a Ready join and clears the join media
-// as detach-join-media would have, token-bearing ISO included.
+// eject detaches a join ISO left after a Ready join and, when no batch in
+// the plan still needs it, clears the join media as detach-join-media would
+// have, token-bearing ISO included.
 func (n *nodeStep) eject(ctx context.Context, progress steps.Progress) error {
 	if err := ejectAll(ctx, n.d.Driver, []proxmox.VMSummary{*n.vm}, progress); err != nil {
 		return err
+	}
+	if !n.clearMedia {
+		return nil
 	}
 	return n.clearJoinMedia(ctx, progress)
 }
