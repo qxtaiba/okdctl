@@ -35,6 +35,8 @@ func spec(t string) proxmox.VMSpec {
 
 func intp(n int) *int { return &n }
 
+func boolp(b bool) *bool { return &b }
+
 func vmConfig(t *testing.T, f *Fake) proxmox.VMConfig {
 	t.Helper()
 	cfg, err := f.VMConfig(context.Background(), proxmox.VMRef{Node: "pve", VMID: vmid})
@@ -152,7 +154,7 @@ func TestFake_UpdateVMQueuesPendingWhileRunning(t *testing.T) {
 	if _, err := f.Start(ctx, ref); err != nil {
 		t.Fatal(err)
 	}
-	patch := proxmox.VMPatch{Cores: intp(8), MemoryMiB: intp(32768), Tags: []string{"other-1a2b3c"}}
+	patch := proxmox.VMPatch{Cores: intp(8), MemoryMiB: intp(32768), Tags: []string{"okd", tag}, OnBoot: boolp(false)}
 	if _, err := f.UpdateVM(ctx, ref, patch, "d1"); err != nil {
 		t.Fatal(err)
 	}
@@ -167,11 +169,14 @@ func TestFake_UpdateVMQueuesPendingWhileRunning(t *testing.T) {
 	if !reflect.DeepEqual(pending, want) {
 		t.Fatalf("VMPending() = %+v, want %+v", pending, want)
 	}
-	if cfg := vmConfig(t, f); cfg.Cores != 4 || cfg.MemoryMiB != 16384 || !reflect.DeepEqual(cfg.Tags, []string{"other-1a2b3c"}) {
-		t.Fatalf("VMConfig() = %+v, want cores 4, memory 16384, tags [other-1a2b3c]", cfg)
+	if cfg := vmConfig(t, f); cfg.Cores != 4 || cfg.MemoryMiB != 16384 || cfg.OnBoot || !reflect.DeepEqual(cfg.Tags, []string{tag, "okd"}) {
+		t.Fatalf("VMConfig() = %+v, want cores 4, memory 16384, onboot off, tags [%s okd]", cfg, tag)
 	}
-	if vm := f.VMs[vmid]; vm.Spec.Cores != 4 || vm.Spec.MemoryMiB != 16384 {
-		t.Fatalf("Spec = %+v, want cores 4, memory 16384 while running", vm.Spec)
+	if vm := f.VMs[vmid]; vm.Spec.Cores != 4 || vm.Spec.MemoryMiB != 16384 || vm.Spec.Tag != tag {
+		t.Fatalf("Spec = %+v, want cores 4, memory 16384, tag %s while running", vm.Spec, tag)
+	}
+	if vms, err := f.ListVMs(ctx); err != nil || !reflect.DeepEqual(vms[0].Tags, []string{tag, "okd"}) {
+		t.Fatalf("ListVMs = %+v, %v; want tags [%s okd]", vms, err, tag)
 	}
 
 	t.Run("stop applies the queue", func(t *testing.T) {
