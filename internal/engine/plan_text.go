@@ -2,10 +2,13 @@ package engine
 
 import (
 	"cmp"
+	"encoding/json"
 	"maps"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/qxtaiba/okdctl/internal/model"
 )
 
 const noneText = "—"
@@ -55,6 +58,19 @@ func (r *PlanRow) KubernetesText() string {
 		s += ",cordoned"
 	}
 	return s
+}
+
+// MarshalJSON emits the dry-run table's text columns, so the status JSON is
+// stable and small; the actions are left out.
+func (r *PlanRow) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Name       string     `json:"name"`
+		Role       model.Role `json:"role"`
+		VMID       int        `json:"vmid"`
+		Spec       string     `json:"spec"`
+		Proxmox    string     `json:"proxmox"`
+		Kubernetes string     `json:"kubernetes"`
+	}{r.Name, r.Role, r.VMID, r.SpecText(), r.ProxmoxText(), r.KubernetesText()})
 }
 
 // ActionText renders the action column: the kinds joined by ", ", a refusal
