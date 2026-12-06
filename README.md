@@ -72,8 +72,10 @@ or destroy the cluster.
 ### Day 2
 
 The file is the desired state: edit `okdctl.yaml` and `okdctl apply`
-reconciles the VMs and the nodes with it. Every command here reads the
-record `up` wrote and refuses a workspace without one.
+reconciles the VMs and the nodes with it. `apply` and the `node` verbs read
+the record `up` wrote and refuse a workspace without one; `status` shows
+the preview node table without it and `destroy` reads the cluster's tag
+from the VMs.
 
 1. `okdctl apply --dry-run` prints the plan as a table of every node with
    its spec, what Proxmox and Kubernetes hold and the actions, then the
