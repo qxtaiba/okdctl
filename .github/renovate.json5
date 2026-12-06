@@ -28,6 +28,14 @@
       "matchPackageNames": ["go.yaml.in/yaml/v2"],
       "matchUpdateTypes": ["major"],
       "enabled": false
+    },
+    {
+      // nmstate attached prebuilt nmstatectl binaries to v2.2.55 only; every
+      // later release ships source tarballs, which internal/agent/tools.go
+      // cannot pin. Re-enable when a release carries nmstatectl-*.zip again.
+      "matchDatasources": ["github-releases"],
+      "matchPackageNames": ["nmstate/nmstate"],
+      "enabled": false
     }
   ]
 }
