@@ -170,7 +170,10 @@ func editAndApply(cmd *cobra.Command, edit func(*config.Config) error, opts engi
 	if err != nil {
 		return err
 	}
-	if err := withProjectLock(root, cmd.Name(), func() error { return saveConfig(cfg, cfgFile, cmd.ErrOrStderr()) }); err != nil {
+	save := func() error {
+		return saveConfig(cfg, cfgFile, cmd.ErrOrStderr(), "edit okdctl.yaml and re-run, or run okdctl config validate")
+	}
+	if err := withProjectLock(root, cmd.Name(), save); err != nil {
 		return err
 	}
 	return planAndApply(cmd, opts, nodeYes, nodeDryRun)
