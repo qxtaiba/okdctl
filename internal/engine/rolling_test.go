@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/qxtaiba/okdctl/internal/errtypes"
 	"github.com/qxtaiba/okdctl/internal/model"
 	"github.com/qxtaiba/okdctl/internal/proxmox"
 	"github.com/qxtaiba/okdctl/internal/proxmox/proxmoxtest"
@@ -139,6 +141,33 @@ func TestApply_PruneDrainsThenDeletes(t *testing.T) {
 	}
 	if got := h.rep.skipped("already done"); !slices.Equal(got, []string{"prune:" + strayName}) {
 		t.Errorf("skipped on re-run = %q; want the prune", got)
+	}
+}
+
+func TestApply_NameCollisionRefused(t *testing.T) {
+	h := newHarness(t)
+	h.synced(t)
+	n := &h.workers(t, 1)[0]
+	h.existing(t, n)
+	h.unmanaged(t, strayVMID, n.Name)
+	h.fixture(t, "nodes", nodeList(append(slices.Clone(masterNames), n.Name)...))
+	p := h.planWith(t, ApplyOptions{Prune: pruneAll})
+	clone := rowVMID(t, p, strayVMID)
+	want := []string{n.Name + ": vm " + itoa(strayVMID) + " shares the name " + n.Name + " with the spec; prune it by hand"}
+	if !slices.Equal(p.Refusals, want) || !slices.Equal(kinds(clone), []ActionKind{ActRefuse}) || clone.Node != nil {
+		t.Fatalf("Refusals = %q, clone kinds = %v, clone node = %+v; want %q, refuse, no node", p.Refusals, kinds(clone), clone.Node, want)
+	}
+	if got := kinds(rowNamed(t, p, n.Name)); len(got) != 0 {
+		t.Errorf("%s kinds = %v; want none", n.Name, got)
+	}
+	_, err := Apply(context.Background(), p, true)
+	var cfgErr *errtypes.ConfigError
+	if !errors.As(err, &cfgErr) {
+		t.Fatalf("Apply = %v; want the refusals error", err)
+	}
+	assertArgvLacks(t, h.argvLines(t), " adm cordon ", " adm drain ", " delete node ")
+	if len(h.calls("DeleteVM ")) != 0 || h.fake.VMs[strayVMID] == nil || h.fake.VMs[n.VMID] == nil {
+		t.Errorf("calls = %q, vms = %v; want no delete and both vms kept", h.fake.Calls, slices.Sorted(maps.Keys(h.fake.VMs)))
 	}
 }
 
