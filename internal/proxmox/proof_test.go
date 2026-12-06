@@ -97,6 +97,87 @@ func TestProof(t *testing.T) {
 	}
 }
 
+func TestProof_PendingAndResize(t *testing.T) {
+	env := loadProofEnv(t)
+	d, err := New(env.endpoint, env.token, env.insecure)
+	if err != nil {
+		t.Fatalf("New(): %v", err)
+	}
+	ctx := t.Context()
+	ref := VMRef{Node: env.node, VMID: env.vmid}
+	spec := proofSpec(env, env.vmid, 1, 1024, DiskSpec{Slot: "scsi0", Storage: env.storage, SizeGiB: 1, Serial: "proof-pending"})
+	began := time.Now()
+	createVM(t, d, ref, &spec)
+	if err := finish(ctx, d)(d.Start(ctx, ref)); err != nil {
+		t.Fatalf("Start(): %v", err)
+	}
+	if st := status(t, d, ref); st.Status != "running" {
+		t.Fatalf("Status() after start = %+v, want running", st)
+	}
+	t.Logf("created and started vm %d in %s", env.vmid, time.Since(began).Round(time.Second))
+
+	began = time.Now()
+	cfg := vmConfig(t, d, ref)
+	cores, memory := 2, 2048
+	if err := finish(ctx, d)(d.UpdateVM(ctx, ref, VMPatch{Cores: &cores, MemoryMiB: &memory}, cfg.Digest)); err != nil {
+		t.Fatalf("UpdateVM(): %v", err)
+	}
+	queued := vmPending(t, d, ref)
+	want := map[string][2]string{"cores": {"1", "2"}, "memory": {"1024", "2048"}}
+	for key, w := range want {
+		i := slices.IndexFunc(queued, func(p Pending) bool { return p.Key == key })
+		if i < 0 {
+			t.Errorf("VMPending() lacks %s: %+v", key, queued)
+			continue
+		}
+		if got := queued[i]; memMiB(got.Value) != w[0] || memMiB(got.Pending) != w[1] || got.Delete {
+			t.Errorf("VMPending() %s = %+v, want %s -> %s", key, got, w[0], w[1])
+		}
+	}
+	if len(queued) != len(want) {
+		t.Errorf("VMPending() = %+v, want cores and memory alone", queued)
+	}
+	t.Logf("UpdateVM on the running vm queued %d changes in %s", len(queued), time.Since(began).Round(time.Second))
+
+	began = time.Now()
+	if err := finish(ctx, d)(d.ResizeDisk(ctx, ref, "scsi0", "+1G")); err != nil {
+		t.Fatalf("ResizeDisk(+1G): %v", err)
+	}
+	cfg = vmConfig(t, d, ref)
+	if got := cfg.Disks["scsi0"].SizeGiB; got != 2 {
+		t.Errorf("VMConfig() scsi0 after resize = %dG, want 2G", got)
+	}
+	if cfg.Cores != 1 || cfg.MemoryMiB != 1024 {
+		t.Errorf("VMConfig() running = %d cores %d MiB, want 1 and 1024 until the power cycle", cfg.Cores, cfg.MemoryMiB)
+	}
+	t.Logf("resized scsi0 to %dG on the running vm in %s", cfg.Disks["scsi0"].SizeGiB, time.Since(began).Round(time.Second))
+
+	began = time.Now()
+	if err := finish(ctx, d)(d.Stop(ctx, ref)); err != nil {
+		t.Fatalf("Stop(): %v", err)
+	}
+	if st := status(t, d, ref); st.Status != "stopped" {
+		t.Fatalf("Status() after stop = %+v, want stopped", st)
+	}
+	if queued := vmPending(t, d, ref); len(queued) != 0 {
+		t.Errorf("VMPending() after stop = %+v, want none", queued)
+	}
+	cfg = vmConfig(t, d, ref)
+	if cfg.Cores != cores || cfg.MemoryMiB != memory {
+		t.Errorf("VMConfig() after stop = %d cores %d MiB, want %d and %d", cfg.Cores, cfg.MemoryMiB, cores, memory)
+	}
+	t.Logf("stop applied the pending changes in %s", time.Since(began).Round(time.Second))
+
+	began = time.Now()
+	if err := finish(ctx, d)(d.DeleteVM(ctx, ref)); err != nil {
+		t.Fatalf("DeleteVM(): %v", err)
+	}
+	if _, err := d.VMConfig(ctx, ref); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("VMConfig() after delete = %v, want ErrNotFound", err)
+	}
+	t.Logf("deleted vm %d in %s", env.vmid, time.Since(began).Round(time.Second))
+}
+
 func proofUpload(t *testing.T, d Driver, env *proofEnv) {
 	if env.iso == "" {
 		t.Skip("PVEPROOF_ISO unset")
@@ -326,6 +407,34 @@ func status(t *testing.T, d Driver, ref VMRef) VMStatus {
 		t.Fatalf("Status(): %v", err)
 	}
 	return st
+}
+
+func vmConfig(t *testing.T, d Driver, ref VMRef) VMConfig {
+	t.Helper()
+	cfg, err := d.VMConfig(t.Context(), ref)
+	if err != nil {
+		t.Fatalf("VMConfig(): %v", err)
+	}
+	return cfg
+}
+
+func vmPending(t *testing.T, d Driver, ref VMRef) []Pending {
+	t.Helper()
+	queued, err := d.VMPending(t.Context(), ref)
+	if err != nil {
+		t.Fatalf("VMPending(): %v", err)
+	}
+	return queued
+}
+
+// memMiB reads the bare MiB out of the current=<MiB> property string PVE 8.2+
+// may spell memory in; any other value passes through.
+func memMiB(s string) string {
+	bare, kv := propString(s)
+	if v, ok := kv["current"]; ok {
+		return v
+	}
+	return bare
 }
 
 func lookupVolume(ctx context.Context, t *testing.T, d Driver, env *proofEnv, volid string) *Volume {
