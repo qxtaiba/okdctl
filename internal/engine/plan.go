@@ -80,12 +80,11 @@ type ApplyPlan struct {
 // for "*", else the VM of that name.
 type ApplyOptions struct{ Prune string }
 
-// applyState is what the apply steps share: the deps, the record, the
-// inventory, the observation the plan was built from and the prune selection.
+// applyState is what the apply steps share beyond baseState: the record, the
+// observation the plan was built from and the prune selection.
 type applyState struct {
-	d      *Deps
+	baseState
 	record *model.Record
-	inv    model.Inventory
 	obs    Observation
 	opts   ApplyOptions
 }
@@ -132,7 +131,7 @@ func PlanApply(ctx context.Context, d *Deps, opts ApplyOptions) (*ApplyPlan, err
 	return &ApplyPlan{
 		Cluster: name, InfraID: inv.InfraID, ClusterUp: obs.ClusterUp,
 		Rows: rows, Disruptions: disruptions, Refusals: refusals,
-		st: &applyState{d: d, record: obs.Record, inv: inv, obs: obs, opts: opts},
+		st: &applyState{baseState: newBaseState(d, &inv), record: obs.Record, obs: obs, opts: opts},
 	}, nil
 }
 
@@ -235,7 +234,7 @@ func (p *planner) diff(r *PlanRow, n *model.NodeSpec) {
 		case strings.HasPrefix(c.Field, "disks.") && strings.HasSuffix(c.Field, ".size"):
 			rest = append(rest, diskChange(c))
 		case c.Field == "ide2":
-			rest = append(rest, p.mediaChange(c.Have))
+			rest = append(rest, p.mediaChange(r, c.Have))
 		case c.Field == "boot" && r.Config.CDROM != "":
 		default:
 			rest = append(rest, Action{Kind: ActRefuse, Detail: fieldRefusal(c)})
@@ -270,15 +269,22 @@ func (p *planner) powerCycle(r *PlanRow) {
 
 func needsCycle(key string) bool { return key == keyCores || key == keyMemory }
 
-// mediaChange ejects a join ISO of this cluster; the agent ISO or anything
-// else in the slot is up's to detach, since ejecting it here would turn up's
-// next run into an "already installed" refusal.
-func (p *planner) mediaChange(volID string) Action {
+// mediaChange resumes the join of a VM still booting this cluster's join ISO
+// and ejects it once the Node is Ready; the agent ISO or anything else in the
+// slot is up's to detach, since ejecting it here would turn up's next run into
+// an "already installed" refusal.
+func (p *planner) mediaChange(r *PlanRow, volID string) Action {
 	_, name, _ := strings.Cut(volID, ":iso/")
-	if strings.HasPrefix(name, "okd-"+p.inv.InfraID+"-join-") {
+	switch {
+	case !strings.HasPrefix(name, joinPrefix(p.inv.InfraID)):
+		return Action{Kind: ActRefuse, Detail: "install media " + volID + " still attached; run okdctl up to finish"}
+	case r.Node != nil && r.Node.Ready:
 		return Action{Kind: ActEject, Detail: volID}
+	case !p.obs.ClusterUp:
+		return Action{Kind: ActRefuse, Detail: needsAPI(ActJoin)}
+	default:
+		return Action{Kind: ActJoin}
 	}
-	return Action{Kind: ActRefuse, Detail: "install media " + volID + " still attached; run okdctl up to finish"}
 }
 
 func queuedAt(queued []proxmox.Pending, key, want string) bool {

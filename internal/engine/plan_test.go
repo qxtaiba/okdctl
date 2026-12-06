@@ -269,6 +269,22 @@ func TestPlan_Rows(t *testing.T) {
 			detail: map[ActionKind]string{ActEject: "local:iso/okd-minimal-0a1b2c-join-0a1b2c3d.iso"}, text: "eject",
 		},
 		{
+			name: "join iso in the cd-rom without a ready node resumes the join",
+			setup: func(t *testing.T, f *planFixture) {
+				f.edit(t, worker, func(c *proxmox.VMConfig) { c.CDROM = "local:iso/okd-minimal-0a1b2c-join-0a1b2c3d.iso" })
+				f.nodeGone(worker)
+			},
+			row: worker, kinds: []ActionKind{ActJoin}, text: "join",
+		},
+		{
+			name: "join iso in the cd-rom with the api down refused",
+			setup: func(t *testing.T, f *planFixture) {
+				f.edit(t, worker, func(c *proxmox.VMConfig) { c.CDROM = "local:iso/okd-minimal-0a1b2c-join-0a1b2c3d.iso" })
+				f.obs.ClusterUp, f.obs.Nodes = false, nil
+			},
+			row: worker, kinds: []ActionKind{ActRefuse}, refusal: "minimal-worker0: cluster api unreachable; join needs it",
+		},
+		{
 			name: "agent iso still attached refused",
 			setup: func(t *testing.T, f *planFixture) {
 				f.edit(t, worker, func(c *proxmox.VMConfig) {

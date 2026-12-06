@@ -18,11 +18,11 @@ import (
 // whitespace, plus every *.yaml or *.yml extra manifest under the workspace
 // and fills the ISO-baked Inputs; a relative files path resolves against root.
 func LoadInputs(cfg *config.Config, inv *model.Inventory, root string) (*model.Inputs, error) {
-	pullSecret, err := os.ReadFile(inputPath(root, cfg.Files.PullSecret))
+	pullSecret, err := os.ReadFile(InputPath(root, cfg.Files.PullSecret))
 	if err != nil {
 		return nil, fmt.Errorf("read pull secret: %w", err)
 	}
-	sshKey, err := os.ReadFile(inputPath(root, cfg.Files.SSHPublicKey))
+	sshKey, err := os.ReadFile(InputPath(root, cfg.Files.SSHPublicKey))
 	if err != nil {
 		return nil, fmt.Errorf("read ssh public key: %w", err)
 	}
@@ -42,7 +42,9 @@ func LoadInputs(cfg *config.Config, inv *model.Inventory, root string) (*model.I
 	}, nil
 }
 
-func inputPath(root, path string) string {
+// InputPath resolves a files entry: ~ expands and a relative path is taken
+// against the workspace root.
+func InputPath(root, path string) string {
 	path = system.ExpandPath(path)
 	if filepath.IsAbs(path) {
 		return path

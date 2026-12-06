@@ -10,15 +10,20 @@ import (
 	"github.com/qxtaiba/okdctl/internal/steps"
 )
 
-// pollTimings are the post-install poll intervals and budgets; tests shorten
-// them.
+// pollTimings are the poll intervals and budgets of up's post-install and of
+// apply's join and power cycle; tests shorten them.
 type pollTimings struct {
 	settleEvery, settleBudget, healthEvery, healthBudget time.Duration
+	csrEvery, joinBudget                                 time.Duration
+	stopEvery, stopBudget, readyEvery, readyBudget       time.Duration
 }
 
 var defaultPoll = pollTimings{
 	settleEvery: 10 * time.Second, settleBudget: 10 * time.Minute,
 	healthEvery: 15 * time.Second, healthBudget: 15 * time.Minute,
+	csrEvery: 30 * time.Second, joinBudget: 90 * time.Minute,
+	stopEvery: 5 * time.Second, stopBudget: 10 * time.Minute,
+	readyEvery: 15 * time.Second, readyBudget: 20 * time.Minute,
 }
 
 // operatorHubPatch disables the catalogue sources that need a Red Hat

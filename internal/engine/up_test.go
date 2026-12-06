@@ -64,28 +64,42 @@ echo "unexpected argv: $*" >&2
 exit 99
 `
 
-// ocShim answers oc get <kind> from <root>/oc-fixtures/<kind>.json when
-// present and records every other invocation's argv and stdin there.
+// ocShim answers oc get <kind> from <root>/oc-fixtures/<kind>.<n>.json, n
+// the CSR approvals so far, else <kind>.json, builds a join ISO into --dir,
+// reports every monitored address Ready and records every argv and stdin.
 const ocShim = `#!/bin/sh
 [ "$1" = version ] && { echo "Client Version: RELEASE"; exit 0; }
 OC_DIR="$(cd "$(dirname "$0")/.." && pwd)/oc-fixtures"
+approvals=$(grep -c 'adm certificate approve' "$OC_DIR/argv" 2>/dev/null)
 printf '%s\n' "$*" >> "$OC_DIR/argv"
 cat >> "$OC_DIR/stdin"
-if [ "$3" = get ] && [ -f "$OC_DIR/$4.json" ]; then cat "$OC_DIR/$4.json"; fi
+case "$3 $4 $5" in
+  "adm node-image create") printf 'fake join iso' > "$7/node.x86_64.iso"; exit 0 ;;
+  "adm node-image monitor") for ip in $(printf '%s' "$7" | tr , ' '); do echo "Node $ip: Node is Ready"; done; exit 0 ;;
+esac
+if [ "$3" = get ]; then
+  for f in "$OC_DIR/$4.${approvals:-0}.json" "$OC_DIR/$4.json"; do
+    [ -f "$f" ] && { cat "$f"; break; }
+  done
+fi
 exit 0
 `
 
 type recorder struct {
-	mu       sync.Mutex
-	started  []string
-	finished []steps.StepResult
-	progress map[string][]string
+	mu        sync.Mutex
+	started   []string
+	finished  []steps.StepResult
+	progress  map[string][]string
+	onStarted func(id string)
 }
 
 func (r *recorder) StepStarted(id steps.StepID, _ string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.started = append(r.started, string(id))
+	if r.onStarted != nil {
+		r.onStarted(string(id))
+	}
 }
 
 func (r *recorder) StepProgress(id steps.StepID, line string) {

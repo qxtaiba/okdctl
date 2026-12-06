@@ -52,6 +52,9 @@ type Plan struct {
 	Steps     []string
 }
 
+// ApplyResult lists the step IDs Apply executed, the skipped ones left out.
+type ApplyResult struct{ Executed []string }
+
 // Result is what Up hands the operator: the credential paths and the DNS
 // records to keep.
 type Result struct {
