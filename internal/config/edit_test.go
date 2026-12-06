@@ -1,8 +1,11 @@
 package config
 
 import (
+	"errors"
 	"slices"
 	"testing"
+
+	"github.com/qxtaiba/okdctl/internal/errtypes"
 )
 
 func TestAddWorkers_RaisesCount(t *testing.T) {
@@ -52,8 +55,13 @@ func TestRemoveWorker_PinsTheOthers(t *testing.T) {
 
 func TestRemoveWorker_RefusesMaster(t *testing.T) {
 	cfg := DefaultConfig()
-	if err := cfg.RemoveWorker("lab-master0"); err == nil {
+	err := cfg.RemoveWorker("lab-master0")
+	if err == nil {
 		t.Fatal("RemoveWorker(lab-master0) accepted")
+	}
+	var cfgErr *errtypes.ConfigError
+	if !errors.As(err, &cfgErr) {
+		t.Errorf("RemoveWorker(lab-master0) = %T, want *errtypes.ConfigError", err)
 	}
 	if cfg.Workers.Count != 2 || len(cfg.Nodes) != 0 {
 		t.Errorf("config mutated: count %d, nodes %v", cfg.Workers.Count, cfg.Nodes)

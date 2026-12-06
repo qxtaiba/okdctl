@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+
+	"github.com/qxtaiba/okdctl/internal/errtypes"
 )
 
 // Targets ResizeNodes accepts beside a node name.
@@ -23,10 +25,10 @@ type Resize struct {
 // AddWorkers raises workers.count by n without saving or validating.
 func (c *Config) AddWorkers(n int) error {
 	if n < 1 {
-		return fmt.Errorf("add %d workers: the count must be 1 or more", n)
+		return refuse("add %d workers: the count must be 1 or more", n)
 	}
 	if total := c.Workers.Count + n; total > MaxWorkers {
-		return fmt.Errorf("add %d workers: %d exceeds the maximum of %d", n, total, MaxWorkers)
+		return refuse("add %d workers: %d exceeds the maximum of %d", n, total, MaxWorkers)
 	}
 	c.Workers.Count += n
 	return nil
@@ -38,10 +40,10 @@ func (c *Config) AddWorkers(n int) error {
 func (c *Config) RemoveWorker(name string) error {
 	role, ok := c.producedNode(name)
 	if !ok {
-		return fmt.Errorf("%s is not a worker this config produces", name)
+		return refuse("%s is not a worker this config produces", name)
 	}
 	if role != RoleWorker {
-		return fmt.Errorf("%s is a master; the control plane is fixed at %d", name, MasterCount)
+		return refuse("%s is a master; the control plane is fixed at %d", name, MasterCount)
 	}
 	if c.Nodes == nil {
 		c.Nodes = map[string]NodeOverride{}
@@ -70,7 +72,7 @@ func (c *Config) ResizeNodes(target string, r Resize) error {
 	}
 	role, ok := c.producedNode(target)
 	if !ok {
-		return fmt.Errorf("%s is not %s, %s or a node this config produces", target, TargetMasters, TargetWorkers)
+		return refuse("%s is not %s, %s or a node this config produces", target, TargetMasters, TargetWorkers)
 	}
 	o := c.Nodes[target]
 	if len(r.Disks) > 0 {
@@ -115,7 +117,7 @@ func resizeDisks(target string, disks []DiskSpec, sizes map[int]int) error {
 	indices := slices.Sorted(maps.Keys(sizes))
 	for _, i := range indices {
 		if i < 0 || i >= len(disks) {
-			return fmt.Errorf("%s has no disk %d; it has %d", target, i, len(disks))
+			return refuse("%s has no disk %d; it has %d", target, i, len(disks))
 		}
 	}
 	for _, i := range indices {
@@ -139,4 +141,9 @@ func (c *Config) roleDefaults(role Role) *NodeDefaults {
 		return &c.Workers.NodeDefaults
 	}
 	return &c.ControlPlane
+}
+
+// refuse types an edit refusal so the cli exits 2 without re-wrapping it.
+func refuse(format string, args ...any) error {
+	return &errtypes.ConfigError{Msg: fmt.Sprintf(format, args...)}
 }
