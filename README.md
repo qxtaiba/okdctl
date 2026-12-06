@@ -90,15 +90,16 @@ from the VMs.
 2. `okdctl apply` runs the plan: the non-disruptive steps first
    (reconfigure, grow, eject), then the join batch, then the disruptive
    ones one node at a time: every prune, then the worker power cycles,
-   then the masters', each master gated on etcd before and after. A power
-   cycle or a prune drains the node first and needs `--yes`; without it
-   the plan prints and exits 7. `--prune` removes every unmanaged tagged
-   VM and `--prune=<name>` that one; write the `=` form, a space-separated
-   name is not read. A node cordoned by hand is uncordoned by `apply`,
-   because cordon is not in the configuration. While the cluster API does
-   not answer, a row that needs it (create, join, prune, power cycle,
-   eject) is refused and only reconfigure and grow run. An interrupted
-   run resumes at the first step not yet done.
+   then the masters', each master gated on etcd before and after, and the
+   `lifecycle.before_next_node` hook run before each disruptive node after
+   the first. A power cycle or a prune drains the node first and needs
+   `--yes`; without it the plan prints and exits 7. `--prune` removes
+   every unmanaged tagged VM and `--prune=<name>` that one; write the `=`
+   form, a space-separated name is not read. A node cordoned by hand is
+   uncordoned by `apply`, because cordon is not in the configuration.
+   While the cluster API does not answer, a row that needs it (create,
+   join, prune, power cycle, eject) is refused and only reconfigure and
+   grow run. An interrupted run resumes at the first step not yet done.
 3. `okdctl node add` raises `workers.count` by `--count` (default 1),
    saves the file and applies: the new workers boot one join ISO built
    with `oc adm node-image create` and their CSRs are approved by
