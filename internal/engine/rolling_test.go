@@ -31,24 +31,30 @@ const (
 )
 
 // guestDriver powers a running VM off, queued changes applied, once the oc
-// shim has run that node's shutdown command.
+// shim has run that node's shutdown command; the command acts once.
 type guestDriver struct {
 	*proxmoxtest.Fake
 	markers string
 }
 
 func (g *guestDriver) Status(ctx context.Context, ref proxmox.VMRef) (proxmox.VMStatus, error) {
-	if vm := g.VMs[ref.VMID]; vm != nil && vm.Status == vmRunning && exists(filepath.Join(g.markers, "poweroff-"+vm.Spec.Name)) {
-		for _, p := range vm.Pending {
-			n, _ := strconv.Atoi(p.Pending)
-			switch p.Key {
-			case keyCores:
-				vm.Spec.Cores = n
-			case keyMemory:
-				vm.Spec.MemoryMiB = n
+	if vm := g.VMs[ref.VMID]; vm != nil && vm.Status == vmRunning {
+		marker := filepath.Join(g.markers, "poweroff-"+vm.Spec.Name)
+		if exists(marker) {
+			if err := os.Remove(marker); err != nil {
+				return proxmox.VMStatus{}, err
 			}
+			for _, p := range vm.Pending {
+				n, _ := strconv.Atoi(p.Pending)
+				switch p.Key {
+				case keyCores:
+					vm.Spec.Cores = n
+				case keyMemory:
+					vm.Spec.MemoryMiB = n
+				}
+			}
+			vm.Pending, vm.Status = nil, "stopped"
 		}
-		vm.Pending, vm.Status = nil, "stopped"
 	}
 	return g.Fake.Status(ctx, ref)
 }
@@ -136,38 +142,111 @@ func TestApply_PruneDrainsThenDeletes(t *testing.T) {
 	}
 }
 
+func cordonedNodeList(cordoned string, ready ...string) string {
+	item := `{"metadata":{"name":"` + cordoned + `"},`
+	return strings.Replace(nodeList(append(ready, cordoned)...), item, item+`"spec":{"unschedulable":true},`, 1)
+}
+
+func assertArgvLacks(t *testing.T, lines []string, subs ...string) {
+	t.Helper()
+	for _, sub := range subs {
+		if indexContaining(lines, sub) >= 0 {
+			t.Errorf("argv has %q:\n%s", sub, strings.Join(lines, "\n"))
+		}
+	}
+}
+
 func TestApply_PowerCycleWorker(t *testing.T) {
-	h := newHarness(t)
-	h.synced(t)
-	n := &h.workers(t, 1)[0]
-	vm := h.existing(t, n)
-	vm.Spec.Cores = 1
-	h.fixture(t, "nodes", nodeList(append(slices.Clone(masterNames), n.Name)...))
-	p := h.plan(t)
-	if got := action(t, rowNamed(t, p, n.Name), ActPowerCycle).Detail; got != drainFirst {
-		t.Fatalf("power-cycle detail = %q; want %q", got, drainFirst)
-	}
-	res, err := Apply(context.Background(), p, true)
-	if err != nil {
-		t.Fatalf("Apply: %v", err)
-	}
-	if want := []string{"ensure-tools", "reconfigure:" + n.Name, "power-cycle:" + n.Name}; !slices.Equal(res.Executed, want) {
-		t.Errorf("Executed = %q; want %q", res.Executed, want)
-	}
-	assertArgvOrder(t, h.argvLines(t),
-		" adm cordon "+n.Name,
-		" adm drain "+n.Name+" --ignore-daemonsets --delete-emptydir-data --timeout=10m0s",
-		" debug node/"+n.Name+" -q -- chroot /host shutdown -h now",
-		" adm uncordon "+n.Name)
-	if want := []string{"UpdateVM " + itoa(n.VMID), "Start " + itoa(n.VMID)}; !slices.Equal(h.fake.Calls, want) {
-		t.Errorf("calls = %q; want %q", h.fake.Calls, want)
-	}
-	if vm.Spec.Cores != 2 || len(vm.Pending) != 0 || vm.Status != vmRunning {
-		t.Errorf("vm = %+v; want 2 cores applied, nothing pending, running", vm)
-	}
-	if got := h.rep.skipped(hookEmpty); !slices.Equal(got, []string{"hook:" + n.Name}) {
-		t.Errorf("skipped = %q; want the hook", got)
-	}
+	t.Run("full cycle", func(t *testing.T) {
+		h := newHarness(t)
+		h.synced(t)
+		n := &h.workers(t, 1)[0]
+		vm := h.existing(t, n)
+		vm.Spec.Cores = 1
+		h.fixture(t, "nodes", nodeList(append(slices.Clone(masterNames), n.Name)...))
+		p := h.plan(t)
+		if got := action(t, rowNamed(t, p, n.Name), ActPowerCycle).Detail; got != drainFirst {
+			t.Fatalf("power-cycle detail = %q; want %q", got, drainFirst)
+		}
+		res, err := Apply(context.Background(), p, true)
+		if err != nil {
+			t.Fatalf("Apply: %v", err)
+		}
+		if want := []string{"ensure-tools", "reconfigure:" + n.Name, "power-cycle:" + n.Name}; !slices.Equal(res.Executed, want) {
+			t.Errorf("Executed = %q; want %q", res.Executed, want)
+		}
+		assertArgvOrder(t, h.argvLines(t),
+			" adm cordon "+n.Name,
+			" adm drain "+n.Name+" --ignore-daemonsets --delete-emptydir-data --timeout=10m0s",
+			" debug node/"+n.Name+" -q -- chroot /host shutdown -h now",
+			" adm uncordon "+n.Name)
+		if want := []string{"UpdateVM " + itoa(n.VMID), "Start " + itoa(n.VMID)}; !slices.Equal(h.fake.Calls, want) {
+			t.Errorf("calls = %q; want %q", h.fake.Calls, want)
+		}
+		if vm.Spec.Cores != 2 || len(vm.Pending) != 0 || vm.Status != vmRunning {
+			t.Errorf("vm = %+v; want 2 cores applied, nothing pending, running", vm)
+		}
+		if got := h.rep.skipped(hookEmpty); !slices.Equal(got, []string{"hook:" + n.Name}) {
+			t.Errorf("skipped = %q; want the hook", got)
+		}
+	})
+
+	t.Run("resumes a stopped vm at start", func(t *testing.T) {
+		h := newHarness(t)
+		h.synced(t)
+		n := &h.workers(t, 1)[0]
+		vm := h.existing(t, n)
+		vm.Spec.Cores, vm.Status = 1, "stopped"
+		vm.Pending = []proxmox.Pending{{Key: keyCores, Value: "1", Pending: "2"}}
+		h.fixture(t, "nodes", nodeList(append(slices.Clone(masterNames), n.Name)...))
+		p := h.plan(t)
+		if got := kinds(rowNamed(t, p, n.Name)); !slices.Equal(got, []ActionKind{ActPowerCycle}) {
+			t.Fatalf("kinds = %v; want the cycle alone", got)
+		}
+		res, err := Apply(context.Background(), p, true)
+		if err != nil {
+			t.Fatalf("Apply: %v", err)
+		}
+		if want := []string{"ensure-tools", "power-cycle:" + n.Name}; !slices.Equal(res.Executed, want) {
+			t.Errorf("Executed = %q; want %q", res.Executed, want)
+		}
+		lines := h.argvLines(t)
+		assertArgvLacks(t, lines, " adm cordon ", " adm drain ", " debug node/")
+		assertArgvOrder(t, lines, " adm uncordon "+n.Name)
+		if want := []string{"Start " + itoa(n.VMID)}; !slices.Equal(h.fake.Calls, want) || vm.Status != vmRunning {
+			t.Errorf("calls = %q, status = %s; want %q and running", h.fake.Calls, vm.Status, want)
+		}
+		if want := []string{"start " + n.Name, "uncordon " + n.Name}; !slices.Equal(h.rep.progress["power-cycle:"+n.Name], want) {
+			t.Errorf("progress = %q; want %q", h.rep.progress["power-cycle:"+n.Name], want)
+		}
+	})
+
+	t.Run("resumes a cordoned ready node at uncordon", func(t *testing.T) {
+		h := newHarness(t)
+		h.synced(t)
+		n := &h.workers(t, 1)[0]
+		vm := h.existing(t, n)
+		vm.Spec.Cores = 1
+		h.fixture(t, "nodes", cordonedNodeList(n.Name, masterNames...))
+		p := h.plan(t)
+		vm.Spec.Cores = 2
+		res, err := Apply(context.Background(), p, true)
+		if err != nil {
+			t.Fatalf("Apply: %v", err)
+		}
+		if want := []string{"ensure-tools", "power-cycle:" + n.Name}; !slices.Equal(res.Executed, want) {
+			t.Errorf("Executed = %q; want %q", res.Executed, want)
+		}
+		lines := h.argvLines(t)
+		assertArgvLacks(t, lines, " adm cordon ", " adm drain ", " debug node/")
+		assertArgvOrder(t, lines, " adm uncordon "+n.Name)
+		if len(h.fake.Calls) != 0 {
+			t.Errorf("calls = %q; want none", h.fake.Calls)
+		}
+		if want := []string{"uncordon " + n.Name}; !slices.Equal(h.rep.progress["power-cycle:"+n.Name], want) {
+			t.Errorf("progress = %q; want %q", h.rep.progress["power-cycle:"+n.Name], want)
+		}
+	})
 }
 
 func TestApply_MasterBehindEtcdGate(t *testing.T) {
