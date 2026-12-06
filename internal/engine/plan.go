@@ -340,10 +340,17 @@ func (p *planner) unmanagedRows() {
 		if _, ok := p.inv.ByVMID(vm.VMID); ok {
 			continue
 		}
-		r := PlanRow{Name: vm.Name, VMID: vm.VMID, VM: vm, Config: p.config(vm.VMID), Node: p.node(vm.Name)}
+		r := PlanRow{Name: vm.Name, VMID: vm.VMID, VM: vm, Config: p.config(vm.VMID)}
+		shared := p.sharesName(vm)
+		if shared == "" {
+			r.Node = p.node(vm.Name)
+		}
 		switch {
 		case p.opts.Prune != pruneAll && p.opts.Prune != vm.Name:
 			r.Actions = []Action{{Kind: ActUnmanaged}}
+		case shared != "":
+			p.pruneNamed = true
+			p.refuse(&r, fmt.Sprintf("vm %d shares the name %s with %s; prune it by hand", vm.VMID, vm.Name, shared))
 		case !p.obs.ClusterUp:
 			p.pruneNamed = true
 			p.refuse(&r, needsAPI(ActPrune))
@@ -353,6 +360,20 @@ func (p *planner) unmanagedRows() {
 		}
 		p.rows = append(p.rows, r)
 	}
+}
+
+// sharesName names what else carries the VM's name, since prune finds the
+// Node by it and would drain a spec'd node or another stray's.
+func (p *planner) sharesName(vm *proxmox.VMSummary) string {
+	if _, ok := p.inv.ByName(vm.Name); ok {
+		return "the spec"
+	}
+	for i := range p.obs.VMs {
+		if other := &p.obs.VMs[i]; other.Name == vm.Name && other.VMID != vm.VMID {
+			return "vm " + strconv.Itoa(other.VMID)
+		}
+	}
+	return ""
 }
 
 // disruptions lists the disruptive steps in execution order: every prune,

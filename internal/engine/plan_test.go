@@ -142,6 +142,15 @@ func rowNamed(t *testing.T, p *ApplyPlan, name string) *PlanRow {
 	return &p.Rows[i]
 }
 
+func rowVMID(t *testing.T, p *ApplyPlan, vmid int) *PlanRow {
+	t.Helper()
+	i := slices.IndexFunc(p.Rows, func(r PlanRow) bool { return r.VMID == vmid })
+	if i < 0 {
+		t.Fatalf("no row with vmid %d in %+v", vmid, p.Rows)
+	}
+	return &p.Rows[i]
+}
+
 func kinds(r *PlanRow) []ActionKind {
 	out := make([]ActionKind, len(r.Actions))
 	for i := range r.Actions {
@@ -164,12 +173,15 @@ func TestPlan_Rows(t *testing.T) {
 	cases := []struct {
 		name       string
 		setup      func(*testing.T, *planFixture)
+		opts       ApplyOptions
 		row        string
+		vmid       int
 		kinds      []ActionKind
 		detail     map[ActionKind]string
 		text       string
 		disruption string
 		refusal    string
+		refusals   int
 	}{
 		{
 			name: "in sync", setup: func(*testing.T, *planFixture) {},
@@ -308,6 +320,28 @@ func TestPlan_Rows(t *testing.T) {
 			row:   "minimal-worker5", kinds: []ActionKind{ActUnmanaged}, text: "unmanaged (--prune to remove)",
 		},
 		{
+			name:  "clone named like a spec'd node stays unmanaged without prune",
+			setup: func(_ *testing.T, f *planFixture) { f.unmanaged(6150, worker) },
+			vmid:  6150, kinds: []ActionKind{ActUnmanaged},
+		},
+		{
+			name:  "clone named like a spec'd node refused under prune",
+			setup: func(_ *testing.T, f *planFixture) { f.unmanaged(6150, worker) },
+			opts:  ApplyOptions{Prune: pruneAll}, vmid: 6150, kinds: []ActionKind{ActRefuse},
+			text:    "refuse: vm 6150 shares the name minimal-worker0 with the spec; prune it by hand",
+			refusal: "minimal-worker0: vm 6150 shares the name minimal-worker0 with the spec; prune it by hand",
+		},
+		{
+			name: "two unmanaged vms sharing a name refused under prune by name",
+			setup: func(_ *testing.T, f *planFixture) {
+				f.unmanaged(6150, "minimal-worker5")
+				f.unmanaged(6151, "minimal-worker5")
+			},
+			opts: ApplyOptions{Prune: "minimal-worker5"}, vmid: 6150, kinds: []ActionKind{ActRefuse},
+			refusal:  "minimal-worker5: vm 6150 shares the name minimal-worker5 with vm 6151; prune it by hand",
+			refusals: 2,
+		},
+		{
 			name: "node not ready reports",
 			setup: func(t *testing.T, f *planFixture) {
 				f.workerNode(t, func(n *cluster.Node) { n.Ready = false })
@@ -350,8 +384,13 @@ func TestPlan_Rows(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newPlanFixture(t)
 			tc.setup(t, f)
-			p := f.plan(ApplyOptions{})
-			r := rowNamed(t, p, tc.row)
+			p := f.plan(tc.opts)
+			var r *PlanRow
+			if tc.vmid != 0 {
+				r = rowVMID(t, p, tc.vmid)
+			} else {
+				r = rowNamed(t, p, tc.row)
+			}
 			if got := kinds(r); !slices.Equal(got, tc.kinds) {
 				t.Errorf("kinds = %v; want %v", got, tc.kinds)
 			}
@@ -372,8 +411,8 @@ func TestPlan_Rows(t *testing.T) {
 			if tc.refusal == "" && len(p.Refusals) != 0 {
 				t.Errorf("Refusals = %q; want none", p.Refusals)
 			}
-			if tc.refusal != "" && (len(p.Refusals) != 1 || !strings.HasPrefix(p.Refusals[0], tc.refusal)) {
-				t.Errorf("Refusals = %q; want one starting %q", p.Refusals, tc.refusal)
+			if tc.refusal != "" && (len(p.Refusals) != max(tc.refusals, 1) || !strings.HasPrefix(p.Refusals[0], tc.refusal)) {
+				t.Errorf("Refusals = %q; want %d starting %q", p.Refusals, max(tc.refusals, 1), tc.refusal)
 			}
 			if tc.refusal != "" && !strings.HasPrefix(r.ActionText(), "refuse: ") {
 				t.Errorf("ActionText = %q; want a refusal", r.ActionText())
