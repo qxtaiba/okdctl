@@ -40,6 +40,7 @@ const (
 	notReadyDetail = "node not ready (okdctl node replace, slice 5)"
 	drainFirst     = "drain first"
 	etcdGate       = "etcd gate before and after"
+	uncordonOnly   = "uncordon only"
 	rootGrowNote   = "filesystem grows at node resize, slice 5"
 )
 
@@ -205,7 +206,12 @@ func (p *planner) nodeRow(n *model.NodeSpec) PlanRow {
 	if r.Config = p.config(n.VMID); r.Config != nil {
 		p.diff(&r, n)
 	}
-	if len(r.Actions) == 0 && p.obs.ClusterUp && (r.Node == nil || !r.Node.Ready) {
+	switch {
+	case p.obs.ClusterUp && r.Node != nil && r.Node.Ready && r.Node.Unschedulable && !hasKind(&r, ActPowerCycle):
+		// A run cut short between Start and Uncordon leaves this; the cycle
+		// step's leg reads the same state and issues the uncordon alone.
+		r.Actions = append(r.Actions, Action{Kind: ActPowerCycle, Detail: uncordonOnly})
+	case len(r.Actions) == 0 && p.obs.ClusterUp && (r.Node == nil || !r.Node.Ready):
 		r.Actions = []Action{{Kind: ActReport, Detail: notReadyDetail}}
 	}
 	return r
