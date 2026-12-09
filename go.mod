@@ -12,7 +12,7 @@ require (
 	github.com/luthermonson/go-proxmox v0.12.0
 	github.com/spf13/cobra v1.10.2
 	golang.org/x/mod v0.43.0
-	golang.org/x/term v0.48.0
+	golang.org/x/term v0.49.0
 	sigs.k8s.io/yaml v1.6.0
 )
 
@@ -46,5 +46,5 @@ require (
 	github.com/rivo/uniseg v0.4.8-0.20261110175422-3a370411ca06 // indirect
 	github.com/xo/terminfo v1.0.0 // indirect
 	golang.org/x/exp v0.0.0-20260508232706-74f9aab9d74a // indirect
-	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
 )
