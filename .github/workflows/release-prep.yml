@@ -31,7 +31,7 @@ jobs:
       - name: install syft
         env:
           # renovate: datasource=github-releases depName=anchore/syft
-          SYFT_VERSION: v1.57.2
+          SYFT_VERSION: v1.58.0
         # anchore/sbom-action resolves the version through the GitHub releases
         # web page, which times out for anchore/syft (anchore/sbom-action#667);
         # the release download path is served by the CDN and does not.
