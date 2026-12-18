@@ -42,7 +42,7 @@ run: ## Run the CLI directly
 	$(GOCMD) run ./cmd/okdctl $(ARGS)
 
 # renovate: datasource=go depName=github.com/air-verse/air
-AIR_VERSION=v1.67.7
+AIR_VERSION=v1.68.0
 
 dev: ## Run with hot reload (requires air)
 	# air is dev-only; pin instead of @latest.
